@@ -11,6 +11,8 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .i18n import t
+
 RFC1918 = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
 ENV_NAMES = {
@@ -41,7 +43,7 @@ class Settings:
     def require(self, *names: str) -> None:
         missing = [ENV_NAMES[n] for n in names if not getattr(self, n)]
         if missing:
-            raise ConfigError("Es fehlt: " + ", ".join(missing))
+            raise ConfigError(t("Missing settings: {names}", names=", ".join(missing)))
 
     @property
     def dns_host(self) -> str:
@@ -76,20 +78,20 @@ def normalize_host(value: str) -> str:
         or parts.username
         or re.search(r"\s", value)
     ):
-        raise ConfigError("Die UDM-Adresse muss eine IP oder ein Hostname ohne Pfad sein, z. B. 192.168.1.1")
+        raise ConfigError(t("The gateway address must be an IP or host name without a path, e.g. 192.168.1.1"))
     return value
 
 
-def normalize_ip(value: str, label: str = "LanCache-IP") -> str:
+def normalize_ip(value: str, label: str = t("LanCache IP")) -> str:
     value = value.strip()
     if not value:
         return ""
     try:
         address = ipaddress.IPv4Address(value)
     except ValueError:
-        raise ConfigError(f"{label} ist keine gültige IPv4-Adresse: {value}") from None
+        raise ConfigError(t("{label} is not a valid IPv4 address: {value}", label=label, value=value)) from None
     if address.is_unspecified or address.is_loopback or address.is_multicast or address.is_link_local:
-        raise ConfigError(f"{label} ist im Netzwerk nicht erreichbar: {value}")
+        raise ConfigError(t("{label} cannot be used on the network: {value}", label=label, value=value))
     return str(address)
 
 
@@ -105,7 +107,7 @@ def _bool(value: object) -> bool:
         return True
     if text in ("0", "false", "no", "off", "nein", ""):
         return False
-    raise ConfigError(f"Ungültiger Ja/Nein-Wert: {value}")
+    raise ConfigError(t("Invalid yes/no value: {value}", value=value))
 
 
 def _clean(name: str, value: object) -> object:
@@ -119,13 +121,13 @@ def _clean(name: str, value: object) -> object:
         try:
             ttl = int(str(value))
         except ValueError:
-            raise ConfigError(f"RECORD_TTL ist keine Zahl: {value}") from None
+            raise ConfigError(t("RECORD_TTL is not a number: {value}", value=value)) from None
         if not 1 <= ttl <= 86400:
-            raise ConfigError("RECORD_TTL muss zwischen 1 und 86400 Sekunden liegen")
+            raise ConfigError(t("RECORD_TTL must be between 1 and 86400 seconds"))
         return ttl
     text = str(value).strip()
     if name == "unifi_api_key" and text and not re.fullmatch(r"[\x21-\x7e]+", text):
-        raise ConfigError("Der API-Key enthält ungültige Zeichen")
+        raise ConfigError(t("The API key contains invalid characters"))
     return text
 
 
@@ -148,9 +150,9 @@ def read_json(path: Path) -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
-        raise ConfigError(f"{path} ist nicht lesbar: {exc}") from exc
+        raise ConfigError(t("Cannot read {path}: {error}", path=path, error=exc)) from exc
     if not isinstance(data, dict):
-        raise ConfigError(f"{path} hat ein unerwartetes Format")
+        raise ConfigError(t("{path} has an unexpected format", path=path))
     return data
 
 
@@ -159,7 +161,7 @@ def load_env_file(path: Path) -> None:
     try:
         text = path.read_text(encoding="utf-8-sig")
     except OSError as exc:
-        raise ConfigError(f"{path} ist nicht lesbar: {exc}") from exc
+        raise ConfigError(t("Cannot read {path}: {error}", path=path, error=exc)) from exc
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:

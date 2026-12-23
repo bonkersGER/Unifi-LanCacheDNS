@@ -14,6 +14,8 @@ import dns.query
 import dns.rdatatype
 import httpx
 
+from .i18n import t
+
 TIMEOUT = 2.0
 WORKERS = 8
 
@@ -59,6 +61,8 @@ def check_domains(server: str, domains: Iterable[str], ip: str, port: int = 53) 
         try:
             answers = resolve(address, name, "A", port)
             ipv6 = bool(resolve(address, name, "AAAA", port))
+        except dns.exception.Timeout:
+            return Check(domain, False, (), False, t("the DNS server did not answer in time"))
         except (dns.exception.DNSException, OSError) as exc:
             return Check(domain, False, (), False, str(exc) or type(exc).__name__)
         return Check(domain, answers == [ip], tuple(answers), ipv6)
@@ -72,8 +76,8 @@ def check_cache(ip: str) -> tuple[bool, str]:
     try:
         response = httpx.get(f"http://{ip}/lancache-heartbeat", timeout=3, trust_env=False)
     except httpx.HTTPError as exc:
-        return False, f"nicht erreichbar ({type(exc).__name__})"
+        return False, t("not reachable ({error})", error=type(exc).__name__)
     name = response.headers.get("X-LanCache-Processed-By")
     if not name:
-        return False, "Port 80 antwortet, aber es ist kein LanCache"
+        return False, t("port 80 answers, but it is not a LanCache")
     return True, name

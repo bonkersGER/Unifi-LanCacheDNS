@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import httpx
 
 from .config import Settings
+from .i18n import t
 
 BASE = "/proxy/network/integration/v1"
 PAGE = 200
@@ -82,7 +83,8 @@ class UnifiClient:
                 if method == "GET" and not last:
                     time.sleep(attempt)
                     continue
-                raise UnifiError(f"UDM nicht erreichbar: {exc or type(exc).__name__}", fatal=True) from exc
+                error = str(exc) or type(exc).__name__
+                raise UnifiError(t("Gateway not reachable: {error}", error=error), fatal=True) from exc
             if response.status_code == 429 and not last:
                 time.sleep(self._retry_after(response, attempt))
                 continue
@@ -90,7 +92,7 @@ class UnifiClient:
                 time.sleep(attempt)
                 continue
             return self._decode(response)
-        raise AssertionError("nicht erreichbar")
+        raise AssertionError("unreachable")
 
     @staticmethod
     def _retry_after(response: httpx.Response, attempt: int) -> float:
@@ -111,11 +113,15 @@ class UnifiClient:
         info = body if isinstance(body, dict) else {}
         code = str(info.get("code") or "")
         if status in (401, 403):
-            raise UnifiError("Die UDM lehnt den API-Key ab (ungültig oder ohne Rechte)", code=code, fatal=True)
+            raise UnifiError(
+                t("The gateway rejects the API key (invalid or missing permissions)"), code=code, fatal=True
+            )
         if response.is_success or response.is_redirect:
-            raise UnifiError("Unerwartete Antwort. Ist das die Adresse der UDM?", fatal=True)
+            raise UnifiError(t("Unexpected response. Is this the address of the gateway?"), fatal=True)
         message = str(info.get("message") or f"HTTP {status}")
-        raise UnifiError(f"UDM meldet: {message}", code=code, fatal=status == 429 or status >= 500)
+        raise UnifiError(
+            t("Gateway reports: {message}", message=message), code=code, fatal=status == 429 or status >= 500
+        )
 
     def _pages(self, path: str) -> list[dict]:
         """Liest alle Seiten. Eine unvollständige Liste ist ein Fehler, sonst
@@ -125,12 +131,12 @@ class UnifiClient:
             body = self._request("GET", path, params={"offset": len(items), "limit": PAGE})
             data, total = body.get("data"), body.get("totalCount")
             if not isinstance(data, list) or not isinstance(total, int):
-                raise UnifiError("Die UDM liefert eine unvollständige Liste", fatal=True)
+                raise UnifiError(t("The gateway returned an incomplete list"), fatal=True)
             items += data
             if len(items) >= total:
                 return items
             if not data:
-                raise UnifiError("Die UDM liefert eine unvollständige Liste", fatal=True)
+                raise UnifiError(t("The gateway returned an incomplete list"), fatal=True)
 
     # --- API ------------------------------------------------------------
 
@@ -142,7 +148,9 @@ class UnifiClient:
         version = self.version()
         numbers = tuple(int(n) for n in re.findall(r"\d+", version)[:2])
         if numbers and numbers < MIN_VERSION:
-            raise UnifiError(f"UniFi Network {version} ist zu alt, nötig ist mindestens 10.1", fatal=True)
+            raise UnifiError(
+                t("UniFi Network {version} is too old, 10.1 or later is required", version=version), fatal=True
+            )
         return {"version": version, "site": self._site()["name"]}
 
     def _site(self) -> dict:
@@ -152,8 +160,10 @@ class UnifiClient:
             if wanted in (str(site.get(k, "")).lower() for k in ("internalReference", "id", "name")):
                 self._site_id = str(site["id"])
                 return {"id": self._site_id, "name": str(site.get("name") or self._site_name)}
-        names = ", ".join(str(s.get("internalReference")) for s in sites) or "keine"
-        raise UnifiError(f"Site „{self._site_name}“ nicht gefunden. Vorhanden: {names}", fatal=True)
+        names = ", ".join(str(s.get("internalReference")) for s in sites) or "-"
+        raise UnifiError(
+            t('Site "{site}" not found. Available: {available}', site=self._site_name, available=names), fatal=True
+        )
 
     @property
     def _policies(self) -> str:

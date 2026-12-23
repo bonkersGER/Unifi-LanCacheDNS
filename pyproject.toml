@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lancache-dns-sync"
 version = "0.1.0"
-description = "Setzt die DNS-Einträge für LanCache über die UniFi-API"
+description = "Syncs LanCache DNS records to UniFi gateways via the official UniFi API"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -25,7 +25,7 @@ lancache-dns-sync = "lancache_dns_sync.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-lancache_dns_sync = ["snapshot/*", "web/static/*"]
+lancache_dns_sync = ["snapshot/*", "web/static/*", "web/static/lang/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

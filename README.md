@@ -7,7 +7,7 @@ Adds the DNS records for a [LanCache](https://lancache.net/) to a UniFi gateway,
   <img src="docs/images/overview.png" alt="Web UI with the list of services, their status and the buttons to create, update and delete records">
 </picture>
 
-The web UI is password-protected and follows the light or dark mode of your system. The web UI and the command line output are currently in German only.
+The web UI is password-protected, available in English and German, and follows the light or dark mode of your system.
 
 ## Screenshots
 
@@ -44,16 +44,9 @@ The web UI is password-protected and follows the light or dark mode of your syst
 
 The web UI always requires a password. If `UI_PASSWORD` is not set, the container generates a new one on every start and writes it to the log (`docker logs lancache-dns-sync`). After eight failed attempts, logins from that address are blocked for up to five minutes.
 
-Select the services, then click one of these buttons:
+Select the services, then click **Create**, **Update** or **Delete**. You always see a preview before anything is written. **Run test** queries the gateway directly and checks that the LanCache responds.
 
-| Button | Action |
-|---|---|
-| **Erstellen** | create records |
-| **Aktualisieren** | update records |
-| **Löschen** | delete records |
-| **Funktionstest** | query the gateway directly and check that the LanCache responds |
-
-You always see a preview before anything is written.
+The web UI starts in the language of your browser. Use **EN** and **DE** at the top to switch; the browser remembers your choice.
 
 ## Headless
 

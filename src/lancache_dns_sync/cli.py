@@ -1,4 +1,4 @@
-"""Kommandozeile. Ohne Befehl startet das WebUI."""
+"""Manage LanCache DNS records on a UniFi gateway. Starts the web UI if no command is given."""
 
 from __future__ import annotations
 
@@ -17,8 +17,6 @@ from .domains import CatalogError, CatalogLoader, Service
 from .unifi import UnifiClient, UnifiError
 
 OK, FAILED, USAGE, DEVIATION = 0, 1, 2, 3
-STATE_LABELS = {"active": "aktiv", "outdated": "veraltet", "off": "aus", "conflict": "Konflikt"}
-KIND_LABELS = {"create": "neu", "update": "ändern", "delete": "löschen"}
 
 
 def _split(values: list[str] | None) -> list[str]:
@@ -27,40 +25,40 @@ def _split(values: list[str] | None) -> list[str]:
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--host", dest="unifi_host", help="Adresse der UDM (UNIFI_HOST)")
-    common.add_argument("--api-key", dest="unifi_api_key", help="API-Key, besser über UNIFI_API_KEY setzen")
-    common.add_argument("--site", dest="unifi_site", help="UniFi-Site (UNIFI_SITE, Standard: default)")
-    common.add_argument("--env-file", type=Path, help="Datei mit KEY=VALUE-Zeilen einlesen")
-    common.add_argument("--json", action="store_true", help="Ausgabe als JSON")
-    common.add_argument("-v", "--verbose", action="store_true")
+    common.add_argument("--host", dest="unifi_host", help="address of the gateway (UNIFI_HOST)")
+    common.add_argument("--api-key", dest="unifi_api_key", help="API key, better set via UNIFI_API_KEY")
+    common.add_argument("--site", dest="unifi_site", help="UniFi site (UNIFI_SITE, default: default)")
+    common.add_argument("--env-file", type=Path, help="read a file with KEY=VALUE lines")
+    common.add_argument("--json", action="store_true", help="print JSON")
+    common.add_argument("-v", "--verbose", action="store_true", help="print debug messages")
 
     target = argparse.ArgumentParser(add_help=False)
-    target.add_argument("--ip", dest="lancache_ip", help="IP des LanCache-Servers (LANCACHE_IP)")
-    target.add_argument("--ttl", dest="record_ttl", type=int, help="TTL der Einträge in Sekunden (RECORD_TTL)")
-    target.add_argument("--previous-ip", action="append", metavar="IP", help="frühere LanCache-IP, deren Einträge mitzählen")
-    target.add_argument("--services", action="append", metavar="NAMEN", help="Dienste, mit Komma getrennt (SERVICES)")
-    target.add_argument("--all", action="store_true", help="alle Dienste")
-    target.add_argument("--exclude", action="append", metavar="NAMEN", help="Dienste auslassen")
+    target.add_argument("--ip", dest="lancache_ip", help="IP of the LanCache server (LANCACHE_IP)")
+    target.add_argument("--ttl", dest="record_ttl", type=int, help="TTL of the records in seconds (RECORD_TTL)")
+    target.add_argument("--previous-ip", action="append", metavar="IP", help="former LanCache IP whose records should be managed too")
+    target.add_argument("--services", action="append", metavar="NAMES", help="comma-separated services (SERVICES)")
+    target.add_argument("--all", action="store_true", help="all services")
+    target.add_argument("--exclude", action="append", metavar="NAMES", help="services to skip")
 
     write = argparse.ArgumentParser(add_help=False)
-    write.add_argument("--dry-run", action="store_true", help="nur anzeigen, nichts ändern")
+    write.add_argument("--dry-run", action="store_true", help="only show the changes, write nothing")
 
     parser = argparse.ArgumentParser(prog="lancache-dns-sync", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
-    commands = parser.add_subparsers(dest="command", metavar="BEFEHL")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
 
-    serve = commands.add_parser("serve", parents=[common], help="WebUI starten")
+    serve = commands.add_parser("serve", parents=[common], help="start the web UI (default)")
     serve.add_argument("--listen", default=os.environ.get("UI_LISTEN") or "0.0.0.0")
     serve.add_argument("--port", type=int, default=int(os.environ.get("UI_PORT") or 8080))
-    commands.add_parser("services", parents=[common], help="verfügbare Dienste auflisten")
-    commands.add_parser("status", parents=[common, target], help="Zustand der Einträge auf der UDM zeigen")
-    add = commands.add_parser("add", parents=[common, target, write], help="Einträge erstellen")
-    add.add_argument("--force", action="store_true", help="fremde A-Einträge derselben Domains übernehmen")
-    commands.add_parser("update", parents=[common, target, write], help="eingerichtete Dienste aktualisieren")
-    commands.add_parser("remove", parents=[common, target, write], help="Einträge löschen")
-    check = commands.add_parser("verify", parents=[common, target], help="DNS-Antworten der UDM prüfen")
-    check.add_argument("--wait", type=int, default=0, metavar="SEK", help="so lange auf neue Einträge warten")
-    commands.add_parser("probe", parents=[common], help="mit Testeinträgen prüfen, ob die UDM Wildcards kann")
+    commands.add_parser("services", parents=[common], help="list the available services")
+    commands.add_parser("status", parents=[common, target], help="show the state of the records on the gateway")
+    add = commands.add_parser("add", parents=[common, target, write], help="create records")
+    add.add_argument("--force", action="store_true", help="overwrite existing A records that this tool does not manage")
+    commands.add_parser("update", parents=[common, target, write], help="update services that are already set up")
+    commands.add_parser("remove", parents=[common, target, write], help="delete records")
+    check = commands.add_parser("verify", parents=[common, target], help="check the DNS answers of the gateway")
+    check.add_argument("--wait", type=int, default=0, metavar="SEC", help="wait up to this long for new records")
+    commands.add_parser("probe", parents=[common], help="use test records to check whether the gateway supports wildcards")
     return parser
 
 
@@ -68,14 +66,14 @@ def _wanted(args: argparse.Namespace) -> list[str] | None:
     """Gewünschte Dienste, None steht für alle."""
     names = _split(args.services)
     if args.all and names:
-        raise ConfigError("--all und --services schließen sich aus")
+        raise ConfigError("--all and --services cannot be combined")
     if args.all:
         return None
     names = names or _split([os.environ.get("SERVICES", "")])
     if [n.lower() for n in names] == ["all"]:
         return None
     if not names and args.command in ("add", "remove"):
-        raise ConfigError("Bitte --services NAMEN oder --all angeben")
+        raise ConfigError("Please specify --services NAMES or --all")
     return names or None
 
 
@@ -119,7 +117,7 @@ def _target(args: argparse.Namespace) -> int:
     settings.require("unifi_host", "unifi_api_key", "lancache_ip")
     _wanted(args)  # Parameterfehler melden, bevor etwas geladen wird
     if not is_rfc1918(settings.lancache_ip):
-        print("Warnung: Steam, EA und Riot nutzen den Cache nur mit einer privaten IP.", file=sys.stderr)
+        print("Warning: Steam, EA and Riot only use the cache if it has a private IP.", file=sys.stderr)
     catalog = CatalogLoader(data_dir()).load()
     state = sync.State(data_dir())
     with UnifiClient(settings) as client:
@@ -130,7 +128,7 @@ def _target(args: argparse.Namespace) -> int:
             state,
             settings.lancache_ip,
             settings.record_ttl,
-            [normalize_ip(ip, "Frühere IP") for ip in _split(args.previous_ip)],
+            [normalize_ip(ip, "Previous IP") for ip in _split(args.previous_ip)],
             getattr(args, "force", False),
         )
         services = _choose(args, engine)
@@ -151,14 +149,14 @@ def _status(args: argparse.Namespace, engine: sync.Sync, services: list[Service]
             notes = [
                 f"{count} {label}"
                 for count, label in (
-                    (s.outdated, "veraltet"),
-                    (s.missing if s.state != "off" else 0, "fehlen"),
-                    (s.orphaned, "nicht mehr gelistet"),
-                    (s.conflicts, "Konflikt"),
+                    (s.outdated, "outdated"),
+                    (s.missing if s.state != "off" else 0, "missing"),
+                    (s.orphaned, "no longer listed"),
+                    (s.conflicts, "in conflict"),
                 )
                 if count
             ]
-            print(f"{s.name:<14}{STATE_LABELS[s.state]:<10}{s.ok:>3}/{s.total:<4}{', '.join(notes)}".rstrip())
+            print(f"{s.name:<14}{s.state:<10}{s.ok:>3}/{s.total:<4}{', '.join(notes)}".rstrip())
     return DEVIATION if any(s.state in ("outdated", "conflict") for s in rows) else OK
 
 
@@ -174,11 +172,11 @@ def _write(
 
     def line(action: sync.Action) -> str:
         change = {"create": action.ip, "update": f"{action.old_ip} -> {action.ip}", "delete": action.old_ip}
-        return f"{KIND_LABELS[action.kind]:<8} {action.domain} ({change[action.kind]})"
+        return f"{action.kind:<8} {action.domain} ({change[action.kind]})"
 
     def progress(action: sync.Action, error: str | None) -> None:
         if not args.json:
-            print(line(action) + (f"  FEHLER: {error}" if error else ""), flush=True)
+            print(line(action) + (f"  FAILED: {error}" if error else ""), flush=True)
 
     result = sync.Result()
     if args.dry_run:
@@ -200,13 +198,13 @@ def _write(
         )
     else:
         for c in plan.conflicts:
-            print(f"Konflikt {c.domain}: vorhandener Eintrag {c.type} {c.value} bleibt unverändert", file=sys.stderr)
+            print(f"Conflict {c.domain}: existing {c.type} {c.value} stays unchanged", file=sys.stderr)
         if args.dry_run:
-            print(f"Vorschau: {len(plan.actions)} Änderungen, nichts geschrieben")
+            print(f"Dry run: {len(plan.actions)} changes, nothing written")
         elif not plan.actions:
-            print("Nichts zu tun")
+            print("Nothing to do")
         else:
-            print(f"Fertig: {len(result.done)} geändert, {len(result.failed)} Fehler, {result.skipped} nicht versucht")
+            print(f"Done: {len(result.done)} changed, {len(result.failed)} failed, {result.skipped} not attempted")
     if result.failed:
         return FAILED
     return DEVIATION if plan.conflicts else OK
@@ -227,13 +225,13 @@ def _verify(args: argparse.Namespace, settings: Settings, engine: sync.Sync, ser
             {"cache": {"ok": cache_ok, "note": cache_note}, "domains": [asdict(c) for c in checks.values()]}
         )
     else:
-        print(f"LanCache {settings.lancache_ip}: {'OK' if cache_ok else 'FEHLER'} ({cache_note})")
+        print(f"LanCache {settings.lancache_ip}: {'OK' if cache_ok else 'FAILED'} ({cache_note})")
         for domain in bad:
             check = checks[domain]
-            print(f"FEHLER {domain}: {check.error or ', '.join(check.answers) or 'keine Antwort'}")
-        print(f"DNS: {len(checks) - len(bad)} von {len(checks)} Einträgen richtig")
+            print(f"FAILED {domain}: {check.error or ', '.join(check.answers) or 'no answer'}")
+        print(f"DNS: {len(checks) - len(bad)} of {len(checks)} records correct")
         if ipv6:
-            print(f"Warnung: {len(ipv6)} Domains haben zusätzlich eine IPv6-Antwort und umgehen damit evtl. den Cache")
+            print(f"Warning: {len(ipv6)} domains also have an IPv6 answer, clients may bypass the cache")
     return OK if cache_ok and not bad else FAILED
 
 
@@ -245,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv or ["serve"])
     if not args.command:
-        parser.error("Bitte einen Befehl angeben")
+        parser.error("Please specify a command")
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -258,10 +256,10 @@ def main(argv: list[str] | None = None) -> int:
             return serve(args.listen, args.port)
         return {"services": _services, "probe": _probe}.get(args.command, _target)(args)
     except (ConfigError, CatalogError) as exc:
-        print(f"Fehler: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return USAGE
     except (UnifiError, OSError) as exc:
-        print(f"Fehler: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return FAILED
     except KeyboardInterrupt:
         return 130

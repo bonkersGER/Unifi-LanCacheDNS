@@ -18,6 +18,7 @@ from pathlib import Path
 import httpx
 
 from .config import read_json, write_json
+from .i18n import t
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,11 @@ class Catalog:
         unknown = [n for n in names if n.lower() not in by_name]
         if unknown:
             raise CatalogError(
-                "Unbekannter Dienst: " + ", ".join(unknown) + ". Verfügbar: " + ", ".join(self.names())
+                t(
+                    "Unknown service: {names}. Available: {available}",
+                    names=", ".join(unknown),
+                    available=", ".join(self.names()),
+                )
             )
         wanted = {n.lower() for n in names}
         return [s for s in self.services if s.name.lower() in wanted]
@@ -74,7 +79,7 @@ def parse_domains(text: str, filename: str) -> list[str]:
         if not entry:
             continue
         if len(entry) > 127 or not DOMAIN.fullmatch(entry):
-            log.warning("%s: ungültiger Eintrag übersprungen: %r", filename, entry)
+            log.warning("%s: skipped invalid entry: %r", filename, entry)
             continue
         found[entry] = None
     return list(found)
@@ -90,21 +95,21 @@ def parse_catalog(read: Callable[[str], str]) -> tuple[Service, ...]:
             domains: dict[str, None] = {}
             for filename in entry["domain_files"]:
                 if not re.fullmatch(r"[0-9A-Za-z._-]+\.txt", filename):
-                    raise CatalogError(f"Unerwarteter Dateiname: {filename!r}")
+                    raise CatalogError(f"Unexpected file name: {filename!r}")
                 domains.update(dict.fromkeys(parse_domains(read(filename), filename)))
             if not domains:
-                raise CatalogError(f"Dienst {entry['name']} enthält keine Domains")
+                raise CatalogError(f"Service {entry['name']} has no domains")
             services.append(Service(str(entry["name"]), str(entry.get("description", "")), tuple(domains)))
     except (KeyError, TypeError, ValueError, OSError) as exc:
-        raise CatalogError(f"cache-domains ist unvollständig: {exc!r}") from exc
+        raise CatalogError(f"cache-domains is incomplete: {exc!r}") from exc
     if not services:
-        raise CatalogError("cache-domains enthält keine Dienste")
+        raise CatalogError("cache-domains has no services")
     return tuple(services)
 
 
 def _download(repo: str, branch: str) -> tuple[Service, ...]:
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or not re.fullmatch(r"[\w./-]+", branch):
-        raise CatalogError("CACHE_DOMAINS_REPO muss die Form besitzer/name haben")
+        raise CatalogError("CACHE_DOMAINS_REPO must have the form owner/name")
     url = f"https://codeload.github.com/{repo}/tar.gz/refs/heads/{branch}"
     data = bytearray()
     with httpx.stream("GET", url, timeout=15, follow_redirects=True) as response:
@@ -112,7 +117,7 @@ def _download(repo: str, branch: str) -> tuple[Service, ...]:
         for chunk in response.iter_bytes():
             data += chunk
             if len(data) > MAX_BYTES:
-                raise CatalogError("Das Archiv von cache-domains ist unerwartet groß")
+                raise CatalogError("The cache-domains archive is unexpectedly large")
     files: dict[str, str] = {}
     # Nur im Speicher lesen, nichts auf die Platte entpacken.
     with tarfile.open(fileobj=io.BytesIO(bytes(data)), mode="r:gz") as archive:
@@ -156,17 +161,17 @@ class CatalogLoader:
                 os.environ.get("CACHE_DOMAINS_BRANCH") or DEFAULT_BRANCH,
             )
         except (httpx.HTTPError, tarfile.TarError, CatalogError, EOFError, OSError, ValueError) as exc:
-            log.warning("cache-domains konnte nicht geladen werden (%s), nutze die letzte Kopie", exc)
+            log.warning("Could not download cache-domains (%s), using the last copy", exc)
         else:
             try:
                 write_json(self.path, {"services": [[s.name, s.description, list(s.domains)] for s in services]})
             except OSError as exc:
-                log.debug("Kopie von cache-domains nicht gespeichert: %s", exc)
+                log.debug("Could not save a copy of cache-domains: %s", exc)
             return Catalog(services, "github", now)
         try:
             stored = read_json(self.path).get("services")
             if stored:
                 return Catalog(tuple(Service(n, d, tuple(x)) for n, d, x in stored), "cache", now)
         except Exception as exc:  # eine defekte Kopie darf den Start nicht verhindern
-            log.warning("Gespeicherte Kopie von cache-domains ist unbrauchbar: %s", exc)
+            log.warning("The saved copy of cache-domains is unusable: %s", exc)
         return Catalog(_bundled(), "image", now)

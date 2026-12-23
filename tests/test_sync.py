@@ -209,7 +209,7 @@ def test_reads_all_pages(udm, client):
 def test_incomplete_list_is_an_error(udm, client):
     udm.seed(STEAM, IP)
     udm.truncate = True
-    with pytest.raises(UnifiError, match="unvollständige Liste"):
+    with pytest.raises(UnifiError, match="incomplete list"):
         client.records()
 
 
@@ -228,11 +228,11 @@ def test_retries_reads_but_not_writes(udm, client):
 
 def test_wrong_key_old_version_and_unknown_site(udm, client):
     with UnifiClient(Settings(unifi_host=udm.url, unifi_api_key="falsch")) as bad:
-        with pytest.raises(UnifiError, match="API-Key"):
+        with pytest.raises(UnifiError, match="API key"):
             bad.check()
     with UnifiClient(Settings(unifi_host=udm.url, unifi_api_key=API_KEY, unifi_site="keller")) as bad:
         with pytest.raises(UnifiError, match="keller.*default"):
             bad.check()
     udm.version = "9.5.21"
-    with pytest.raises(UnifiError, match="zu alt"):
+    with pytest.raises(UnifiError, match="too old"):
         client.check()

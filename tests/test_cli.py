@@ -41,7 +41,7 @@ def test_services_from_environment(env, monkeypatch):
 def test_dry_run_writes_nothing(env, capsys):
     assert main(["add", "--all", "--dry-run"]) == OK
     assert env.writes == []
-    assert "6 Änderungen, nichts geschrieben" in capsys.readouterr().out
+    assert "6 changes, nothing written" in capsys.readouterr().out
 
 
 def test_json_output_and_conflict_exit_code(env, capsys):
@@ -104,7 +104,7 @@ def test_probe_cleans_up(udm, monkeypatch):
     with UnifiClient(Settings(unifi_host=udm.url, unifi_api_key=API_KEY)) as client:
         assert probe.run(client, "127.0.0.1", lines.append, port=udm.dns_port)
     assert udm.a_records() == {"nas.home.lan": "192.168.1.20"}
-    assert any("Wildcard-Eintrag: nach" in line for line in lines)
+    assert any("Wildcard record: after" in line for line in lines)
 
 
 # --- Einstellungen und Domainliste ----------------------------------------

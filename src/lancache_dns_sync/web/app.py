@@ -8,7 +8,7 @@ import secrets
 import threading
 from dataclasses import asdict
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from .. import __version__, sync, verify
 from ..config import ConfigError, Settings, SettingsStore, data_dir, is_rfc1918, normalize_host
 from ..domains import CatalogError, CatalogLoader
+from ..i18n import localize, t
 from ..unifi import UnifiClient, UnifiError
 from .auth import COOKIE, SESSION_SECONDS, Auth
 
@@ -30,6 +31,17 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-cache",
 }
+
+
+def language(request: Request) -> str:
+    return "de" if request.headers.get("X-Lang") == "de" else "en"
+
+
+Lang = Annotated[str, Depends(language)]
+
+
+def problem(request: Request, message: object, status: int) -> JSONResponse:
+    return JSONResponse({"detail": localize(message, language(request))}, status)
 
 
 class Login(BaseModel):
@@ -92,23 +104,27 @@ def create_app(password: str) -> FastAPI:
     async def guard(request: Request, call_next):
         # Zusätzlich zu SameSite=Strict: Fremde Seiten können diesen Header nicht setzen.
         if request.method not in ("GET", "HEAD") and request.headers.get("X-Requested-By") != "lcds":
-            return JSONResponse({"detail": "Anfrage abgelehnt"}, 403)
+            return problem(request, t("Request rejected"), 403)
         response = await call_next(request)
         response.headers.update(HEADERS)
         return response
 
     @app.exception_handler(ConfigError)
     @app.exception_handler(CatalogError)
-    def bad_input(_: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, 422)
+    def bad_input(request: Request, exc: Exception) -> JSONResponse:
+        return problem(request, exc.args[0], 422)
 
     @app.exception_handler(UnifiError)
-    def udm_error(_: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, 502)
+    def udm_error(request: Request, exc: Exception) -> JSONResponse:
+        return problem(request, exc.args[0], 502)
+
+    @app.exception_handler(HTTPException)
+    def refused(request: Request, exc: HTTPException) -> JSONResponse:
+        return problem(request, exc.detail, exc.status_code)
 
     def session(request: Request) -> None:
         if not auth.valid(request.cookies.get(COOKIE)):
-            raise HTTPException(401, "Bitte anmelden")
+            raise HTTPException(401, t("Please log in"))
 
     signed_in = [Depends(session)]
 
@@ -139,9 +155,9 @@ def create_app(password: str) -> FastAPI:
         try:
             token = auth.login(body.password, request.client.host if request.client else "")
         except PermissionError as exc:
-            raise HTTPException(429, str(exc)) from exc
+            raise HTTPException(429, exc.args[0]) from exc
         if not token:
-            raise HTTPException(401, "Falsches Passwort")
+            raise HTTPException(401, t("Wrong password"))
         response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict")
         return {"ok": True}
 
@@ -168,21 +184,21 @@ def create_app(password: str) -> FastAPI:
     @app.put("/api/settings", dependencies=signed_in)
     def put_settings(body: SettingsIn) -> dict:
         if job.running:
-            raise HTTPException(409, "Es läuft gerade ein Vorgang")
+            raise HTTPException(409, t("Another operation is still running"))
         changes = body.model_dump()
         current = store.load()
         if not body.unifi_api_key.strip():
             del changes["unifi_api_key"]
             # Sonst ließe sich der gespeicherte Key an eine fremde Adresse schicken.
             if current.unifi_api_key and current.unifi_host and normalize_host(body.unifi_host) != current.unifi_host:
-                raise HTTPException(422, "Neue UDM-Adresse: Bitte den API-Key erneut eingeben")
+                raise HTTPException(422, t("New gateway address: please enter the API key again"))
         store.save(changes)
         return get_settings()
 
     # --- Einträge -------------------------------------------------------
 
     @app.get("/api/overview", dependencies=signed_in)
-    def overview(refresh: bool = False) -> dict:
+    def overview(lang: Lang, refresh: bool = False) -> dict:
         catalog = loader.load(refresh)
         result: dict = {"source": catalog.source, "loaded_at": catalog.loaded_at, "udm": None, "error": ""}
         rows = {
@@ -197,7 +213,7 @@ def create_app(password: str) -> FastAPI:
                     row = rows.setdefault(status.name, {"domains": []})
                     row.update(asdict(status), state=status.state)
         except (UnifiError, ConfigError) as exc:
-            result["error"] = str(exc)
+            result["error"] = localize(exc.args[0], lang)
         return {**result, "services": list(rows.values())}
 
     @app.post("/api/plan", dependencies=signed_in)
@@ -212,16 +228,16 @@ def create_app(password: str) -> FastAPI:
         }
 
     @app.post("/api/apply", dependencies=signed_in)
-    def apply(body: Apply) -> dict:
+    def apply(body: Apply, lang: Lang) -> dict:
         settings = configured()
         if not job.lock.acquire(blocking=False):
-            raise HTTPException(409, "Es läuft bereits ein Vorgang")
+            raise HTTPException(409, t("Another operation is still running"))
         client = None
         try:
             client = UnifiClient(settings)
             current, found = make_plan(client, settings, body)
             if found.digest != body.digest:
-                raise HTTPException(409, "Der Stand auf der UDM hat sich geändert. Bitte die Vorschau neu laden.")
+                raise HTTPException(409, t("The records on the gateway have changed. Please reload the preview."))
             job.running, job.total, job.log, job.skipped, job.error = True, len(found.actions), [], 0, ""
             threading.Thread(target=run_job, args=(client, current, found), daemon=True).start()
         except BaseException:
@@ -230,7 +246,7 @@ def create_app(password: str) -> FastAPI:
                 client.close()
             job.lock.release()
             raise
-        return job.view()
+        return localize(job.view(), lang)
 
     def run_job(client: UnifiClient, current: sync.Sync, found: sync.Plan) -> None:
         def progress(action: sync.Action, error: str | None) -> None:
@@ -240,19 +256,19 @@ def create_app(password: str) -> FastAPI:
             result = sync.apply(found, client, current.state, current.ip, current.ttl, progress)
             job.skipped = result.skipped
         except Exception as exc:
-            log.exception("Vorgang abgebrochen")
-            job.error = f"Vorgang abgebrochen: {type(exc).__name__}"
+            log.exception("Operation aborted")
+            job.error = t("Operation aborted: {error}", error=type(exc).__name__)
         finally:
             client.close()
             job.running = False
             job.lock.release()
 
     @app.get("/api/job", dependencies=signed_in)
-    def job_state() -> dict:
-        return job.view()
+    def job_state(lang: Lang) -> dict:
+        return localize(job.view(), lang)
 
     @app.post("/api/verify", dependencies=signed_in)
-    def check(body: Names) -> dict:
+    def check(body: Names, lang: Lang) -> dict:
         settings = configured()
         services = [s for s in loader.load().services if s.name in set(body.services)]
         cache_ok, note = verify.check_cache(settings.lancache_ip)
@@ -261,13 +277,14 @@ def create_app(password: str) -> FastAPI:
                 settings.dns_host, [d for s in services for d in s.domains], settings.lancache_ip
             )
         except OSError as exc:
-            raise HTTPException(502, f"DNS-Server {settings.dns_host} ist nicht auflösbar") from exc
-        return {
+            raise HTTPException(502, t("Cannot resolve the DNS server {host}", host=settings.dns_host)) from exc
+        result = {
             "cache": {"ok": cache_ok, "note": note, "ip": settings.lancache_ip},
             "total": len(checks),
             "failed": [asdict(c) for c in checks if not c.ok],
             "ipv6": [c.domain for c in checks if c.ipv6],
         }
+        return localize(result, lang)
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -285,8 +302,8 @@ def serve(listen: str, port: int) -> int:
     password = os.environ.get("UI_PASSWORD", "").strip()
     if not password:
         password = secrets.token_urlsafe(9)
-        log.warning("UI_PASSWORD ist nicht gesetzt. Passwort bis zum nächsten Start: %s", password)
+        log.warning("UI_PASSWORD is not set. Password until the next start: %s", password)
     SettingsStore(data_dir()).load()  # ungültige Einstellungen sofort melden
-    log.info("WebUI auf Port %d", port)
+    log.info("Web UI on port %d", port)
     uvicorn.run(create_app(password), host=listen, port=port, log_level="warning")
     return 0

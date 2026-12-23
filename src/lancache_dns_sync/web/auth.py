@@ -6,6 +6,8 @@ import secrets
 import threading
 import time
 
+from ..i18n import t
+
 COOKIE = "lcds_session"
 SESSION_SECONDS = 12 * 3600
 MAX_ATTEMPTS = 8
@@ -23,14 +25,14 @@ class Auth:
         """Liefert ein Sitzungstoken, None bei falschem Passwort."""
         now = time.monotonic()
         with self._lock:
-            recent = [t for t in self._attempts.get(client, []) if now - t < WINDOW_SECONDS]
+            recent = [at for at in self._attempts.get(client, []) if now - at < WINDOW_SECONDS]
             if len(recent) >= MAX_ATTEMPTS:
-                raise PermissionError("Zu viele Versuche. Bitte in 5 Minuten erneut probieren.")
+                raise PermissionError(t("Too many attempts. Please try again in 5 minutes."))
             if not secrets.compare_digest(password.encode(), self._password):
                 self._attempts[client] = [*recent, now]
                 return None
             self._attempts.pop(client, None)
-            self._sessions = {t: end for t, end in self._sessions.items() if end > now}
+            self._sessions = {key: end for key, end in self._sessions.items() if end > now}
             token = secrets.token_urlsafe(32)
             self._sessions[token] = now + SESSION_SECONDS
             return token

@@ -55,7 +55,7 @@ jobs:
           docker run -d --name ui -p 8080:8080 -e UI_PASSWORD=test lancache-dns-sync:test
           for i in $(seq 20); do curl -fs http://localhost:8080/healthz && break; sleep 1; done
           curl -fs http://localhost:8080/ | grep -q 'LanCache DNS Sync'
-          curl -fs http://localhost:8080/static/app.js > /dev/null
+          for f in app.js i18n.js lang/en.json lang/de.json; do curl -fs "http://localhost:8080/static/$f" > /dev/null; done
           docker logs ui
           docker rm -f ui
 

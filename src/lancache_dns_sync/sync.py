@@ -48,7 +48,7 @@ class State:
         try:
             write_json(self.path, {"records": self.records})
         except OSError as exc:  # ohne beschreibbares Volume läuft der Headless-Modus trotzdem
-            log.warning("Zustand nicht gespeichert: %s", exc)
+            log.warning("Could not save the state: %s", exc)
 
 
 @dataclass(frozen=True)
@@ -248,8 +248,9 @@ def apply(
             else:
                 client.delete(action.record_id)
         except UnifiError as exc:
-            result.failed.append((action, str(exc)))
-            progress(action, str(exc))
+            message = exc.args[0]
+            result.failed.append((action, message))
+            progress(action, message)
             streak += 1
             if exc.fatal or streak >= MAX_FAILURES:
                 result.skipped = len(plan.actions) - index - 1

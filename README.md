@@ -1,41 +1,63 @@
-# LanCache DNS Sync für UniFi
+# LanCache DNS Sync for UniFi
 
-Trägt die DNS-Einträge für einen [LanCache](https://lancache.net/) über die offizielle UniFi-API in ein UniFi-Gateway ein, etwa eine UDM Pro. Die Domains kommen aus [uklans/cache-domains](https://github.com/uklans/cache-domains). Bedienen lässt es sich im Browser oder ohne Oberfläche per Kommandozeile.
+Adds the DNS records for a [LanCache](https://lancache.net/) to a UniFi gateway, such as a UDM Pro, through the official UniFi API. The domains come from [uklans/cache-domains](https://github.com/uklans/cache-domains). You can use it in the browser or headless from the command line.
 
-## Voraussetzungen
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img src="docs/images/overview.png" alt="Web UI with the list of services, their status and the buttons to create, update and delete records">
+</picture>
 
-- UniFi Network **10.1 oder neuer** (getestet mit 11.1.61 auf einer UDM Pro)
-- Ein laufender LanCache mit privater IP. Seine Einstellung `UPSTREAM_DNS` darf nicht auf das UniFi-Gateway zeigen, sonst fragt er sich selbst.
-- Die Clients nutzen das UniFi-Gateway als DNS-Server.
+The web UI is password-protected and follows the light or dark mode of your system. The web UI and the command line output are currently in German only.
+
+## Screenshots
+
+| Login | Preview before writing | Test |
+|---|---|---|
+| [![Login page asking for the password](docs/images/login.png)](docs/images/login.png) | [![Preview listing the records that will be created](docs/images/preview.png)](docs/images/preview.png) | [![Test result showing which domains point to the LanCache](docs/images/test.png)](docs/images/test.png) |
+
+## Requirements
+
+- UniFi Network **10.1 or later** (tested with 11.1.61 on a UDM Pro)
+- A running LanCache with a private IP address. Its `UPSTREAM_DNS` setting must not point to the UniFi gateway, otherwise it ends up querying itself.
+- Clients that use the UniFi gateway as their DNS server
 - Docker
 
-**API-Key anlegen:** In UniFi Network unter Einstellungen > Integrations einen Key erstellen. Dafür brauchst du die Rolle Super Admin.
+**Create an API key:** In UniFi Network, go to Settings > Integrations and create a key. This requires the Super Admin role.
 
-## Start mit WebUI
+## Getting started with the web UI
 
-1. `.env.example` nach `.env` kopieren und ausfüllen.
+1. Copy `.env.example` to `.env` and fill it in.
 
-2. Solange das Repository privat ist, einmalig an der Registry anmelden. Als Passwort dient ein GitHub-Token (classic) mit dem Recht `read:packages`:
+2. While the repository is private, log in to the registry once. Use a GitHub token (classic) with the `read:packages` scope as the password:
 
    ```bash
    docker login ghcr.io
    ```
 
-3. Starten:
+3. Start the container:
 
    ```bash
    docker compose up -d
    ```
 
-4. `http://<docker-host>:8080` öffnen und mit `UI_PASSWORD` anmelden.
+4. Open `http://<docker-host>:8080` and log in with your `UI_PASSWORD`.
 
-Ohne `UI_PASSWORD` erzeugt der Container bei jedem Start ein neues Passwort und schreibt es ins Log (`docker logs lancache-dns-sync`).
+The web UI always requires a password. If `UI_PASSWORD` is not set, the container generates a new one on every start and writes it to the log (`docker logs lancache-dns-sync`). After eight failed attempts, logins from that address are blocked for up to five minutes.
 
-Dienste auswählen, dann **Erstellen**, **Aktualisieren** oder **Löschen**. Vor jedem Schreiben erscheint eine Vorschau. Der **Funktionstest** fragt das Gateway direkt ab und prüft, ob der LanCache antwortet.
+Select the services, then click one of these buttons:
+
+| Button | Action |
+|---|---|
+| **Erstellen** | create records |
+| **Aktualisieren** | update records |
+| **Löschen** | delete records |
+| **Funktionstest** | query the gateway directly and check that the LanCache responds |
+
+You always see a preview before anything is written.
 
 ## Headless
 
-Jeder Befehl läuft einmal durch und beendet sich:
+Each command runs once and exits:
 
 ```bash
 IMAGE=ghcr.io/bonkersger/unifi-lancachedns:latest
@@ -45,63 +67,63 @@ docker run --rm --env-file .env -v lancache-dns-sync:/data $IMAGE update
 docker run --rm --env-file .env -v lancache-dns-sync:/data $IMAGE remove --all
 ```
 
-Läuft der Container mit WebUI schon, geht es kürzer und mit gemeinsamem Zustand: `docker exec lancache-dns-sync lancache-dns-sync status`
+If the web UI container is already running, this is shorter and shares its state: `docker exec lancache-dns-sync lancache-dns-sync status`
 
-| Befehl | Wirkung |
+| Command | Action |
 |---|---|
-| `services` | verfügbare Dienste auflisten |
-| `status` | Zustand auf dem Gateway zeigen |
-| `add` | Einträge für die gewählten Dienste erstellen und korrigieren |
-| `update` | eingerichtete Dienste an aktuelle Domainliste und IP anpassen |
-| `remove` | Einträge der gewählten Dienste löschen |
-| `verify` | DNS-Antworten und LanCache prüfen, mit `--wait 45` auf neue Einträge warten |
-| `probe` | mit zwei Testeinträgen prüfen, ob das Gateway Wildcards kann, danach aufräumen |
-| `serve` | WebUI starten (Standard) |
+| `services` | list the available services |
+| `status` | show the current state on the gateway |
+| `add` | create and correct the records for the selected services |
+| `update` | bring services that are already set up in line with the current domain list and IP |
+| `remove` | delete the records of the selected services |
+| `verify` | check the DNS answers and the LanCache; `--wait 45` waits for new records |
+| `probe` | use two test records to check whether the gateway supports wildcards, then clean up |
+| `serve` | start the web UI (default) |
 
-Nützliche Parameter: `--ip`, `--ttl`, `--dry-run` (nur anzeigen), `--json`, `--previous-ip` (frühere LanCache-IP) und `--force` (fremde A-Einträge überschreiben). Alle zeigt `add --help`.
+Useful options: `--ip`, `--ttl`, `--dry-run` (preview only), `--json`, `--previous-ip` (a former LanCache IP) and `--force` (overwrite existing A records that this tool does not manage). Run `add --help` to see them all.
 
-| Exit-Code | Bedeutung |
+| Exit code | Meaning |
 |---|---|
-| 0 | alles in Ordnung |
-| 1 | Fehler beim Verbinden, Schreiben oder Prüfen |
-| 2 | falsche Parameter oder Einstellungen |
-| 3 | Konflikte vorhanden, oder `status` meldet Abweichungen |
+| 0 | everything is fine |
+| 1 | connecting, writing or checking failed |
+| 2 | invalid options or settings |
+| 3 | there are conflicts, or `status` found differences |
 
-## Einstellungen
+## Settings
 
-Parameter haben Vorrang vor Umgebungsvariablen, diese vor den im WebUI gespeicherten Werten.
+Command line options take precedence over environment variables, which take precedence over values saved in the web UI.
 
-| Variable | Standard | Bedeutung |
+| Variable | Default | Description |
 |---|---|---|
-| `UNIFI_HOST` | – | Adresse des Gateways |
-| `UNIFI_API_KEY` | – | API-Key |
-| `LANCACHE_IP` | – | IP des LanCache |
-| `UI_PASSWORD` | zufällig | Passwort für das WebUI |
-| `SERVICES` | – | Dienste für den Headless-Modus oder `all` |
-| `EXCLUDE` | – | Dienste, die `add` bei „alle“ auslässt |
-| `RECORD_TTL` | `60` | TTL der Einträge in Sekunden |
-| `UNIFI_SITE` | `default` | UniFi-Site |
-| `UNIFI_VERIFY_TLS` | `false` | Zertifikat des Gateways prüfen |
-| `DNS_SERVER` | Gateway | DNS-Server für `verify` und den Funktionstest |
-| `UI_PORT` | `8080` | Port des WebUI im Container |
-| `CACHE_DOMAINS_REPO`, `CACHE_DOMAINS_BRANCH` | `uklans/cache-domains`, `master` | eigener Fork der Domainliste |
+| `UNIFI_HOST` | – | address of the gateway |
+| `UNIFI_API_KEY` | – | API key |
+| `LANCACHE_IP` | – | IP address of the LanCache |
+| `UI_PASSWORD` | random | password for the web UI |
+| `SERVICES` | – | services for headless mode, or `all` |
+| `EXCLUDE` | – | services that `add` skips when all services are selected |
+| `RECORD_TTL` | `60` | TTL of the records in seconds |
+| `UNIFI_SITE` | `default` | UniFi site |
+| `UNIFI_VERIFY_TLS` | `false` | verify the gateway's certificate |
+| `DNS_SERVER` | gateway | DNS server used by `verify` and the test in the web UI |
+| `UI_PORT` | `8080` | port of the web UI inside the container |
+| `CACHE_DOMAINS_REPO`, `CACHE_DOMAINS_BRANCH` | `uklans/cache-domains`, `master` | your own fork of the domain list |
 
-## Gut zu wissen
+## Good to know
 
-- **Vor der LAN-Party einrichten.** Das Gateway startet beim Schreiben seinen DNS-Dienst neu. Im Test gab es bei fünf Änderungen zwei Aussetzer von 0,8 und 2,8 Sekunden. Bei allen Diensten sind es 137 Einträge, bei Steam nur einer.
-- **Eigene Einträge bleiben unberührt.** Geändert und gelöscht werden nur A-Einträge, deren Domain in cache-domains steht oder die dieses Tool angelegt hat, und nur wenn sie auf eine bekannte LanCache-IP zeigen. Alles andere erscheint als Konflikt.
-- **IP-Wechsel:** Mit dem Volume `/data` merkt sich das Tool die alte IP. Ohne Volume `--previous-ip` angeben.
-- **IPv6:** Hat eine Domain zusätzlich eine IPv6-Adresse, können Clients den Cache umgehen. Der Funktionstest warnt davor.
-- **Sicherheit:** Der API-Key kann das Gateway verwalten. Das WebUI überträgt das Passwort unverschlüsselt per HTTP, also am besten aus einem Netz bedienen, in dem keine Gäste sind.
+- **Set it up before the LAN party.** The gateway restarts its DNS service when records are written. In a test with five changes, there were two outages of 0.8 and 2.8 seconds. All services together need 137 records, Steam needs only one.
+- **Your own records stay untouched.** The tool only changes or deletes A records whose domain is listed in cache-domains or that it created itself, and only if they point to a known LanCache IP. Everything else is reported as a conflict.
+- **Changing the IP:** With the `/data` volume, the tool remembers the old IP. Without the volume, pass `--previous-ip`.
+- **IPv6:** If a domain also has an IPv6 address, clients can bypass the cache. The test in the web UI and `verify` warn about this.
+- **Security:** The API key can manage your gateway. The web UI sends the password unencrypted over HTTP, so use it from a network without guests if possible.
 
-## Entwicklung
+## Development
 
 ```bash
 pip install -e ".[dev]"
 pytest
-python tests/fake_udm.py   # simuliertes Gateway zum Ausprobieren
+python tests/fake_udm.py   # simulated gateway to try things out
 ```
 
-GitHub Actions testet jeden Push auf `main`, baut das Image für amd64 und arm64 und veröffentlicht es auf ghcr.io. Ein Tag wie `v1.0.0` erzeugt eine Version.
+GitHub Actions tests every push to `main`, builds the image for amd64 and arm64 and publishes it to ghcr.io. A tag such as `v1.0.0` creates a versioned image.
 
-Die mitgelieferte Kopie der Domainliste stammt von uklans/cache-domains (MIT-Lizenz, siehe `src/lancache_dns_sync/snapshot/LICENSE`).
+The bundled copy of the domain list comes from uklans/cache-domains (MIT license, see `src/lancache_dns_sync/snapshot/LICENSE`).

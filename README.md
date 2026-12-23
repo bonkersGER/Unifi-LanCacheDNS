@@ -42,15 +42,30 @@ The web UI is password-protected, available in English and German, and follows t
 
 4. Open `http://<docker-host>:8080` and log in with your `UI_PASSWORD`.
 
+5. Confirm the certificate of your gateway, see [Gateway certificate](#gateway-certificate).
+
 The web UI always requires a password. If `UI_PASSWORD` is not set, the container generates a new one on every start and writes it to the log (`docker logs lancache-dns-sync`). After eight failed attempts, logins from that address are blocked for up to five minutes.
 
 Select the services, then click **Create**, **Update** or **Delete**. You always see a preview before anything is written. **Run test** queries the gateway directly and checks that the LanCache responds.
 
 The web UI starts in the language of your browser. Use **EN** and **DE** at the top to switch; the browser remembers your choice.
 
+## Gateway certificate
+
+The API key is only sent over HTTPS, and only to a gateway whose certificate you have confirmed. UniFi gateways usually have a self-signed certificate, so the tool remembers its SHA-256 fingerprint, much like SSH does with known hosts. Otherwise, another device on the network could pose as the gateway and steal the API key.
+
+<img src="docs/images/certificate.png" width="720" alt="Dialog showing the certificate fingerprint of the gateway with a button to confirm it">
+
+- **Web UI:** The fingerprint appears on the first connection. Compare it with the certificate details in your browser, then click **Confirm and connect**.
+- **Headless:** Run `fingerprint` to display it, then add the line it prints to your `.env`. Alternatively, `fingerprint --save` stores it in the `/data` volume.
+
+When the gateway gets a new certificate, the tool stops before sending the API key. Confirm the new certificate in the web UI, or update `UNIFI_TLS_FINGERPRINT` if you set it there. Self-signed certificates expire too, so check the connection in time before a LAN party.
+
+If your gateway has a certificate from a public authority that matches its host name, set `UNIFI_VERIFY_TLS=true` instead. No fingerprint is needed then.
+
 ## Headless
 
-Each command runs once and exits:
+Confirm the [gateway certificate](#gateway-certificate) first. Each command runs once and exits:
 
 ```bash
 IMAGE=ghcr.io/bonkersger/unifi-lancachedns:latest
@@ -71,6 +86,7 @@ If the web UI container is already running, this is shorter and shares its state
 | `remove` | delete the records of the selected services |
 | `verify` | check the DNS answers and the LanCache; `--wait 45` waits for new records |
 | `probe` | use two test records to check whether the gateway supports wildcards, then clean up |
+| `fingerprint` | show the certificate fingerprint of the gateway; `--save` confirms and stores it |
 | `serve` | start the web UI (default) |
 
 Useful options: `--ip`, `--ttl`, `--dry-run` (preview only), `--json`, `--previous-ip` (a former LanCache IP) and `--force` (overwrite existing A records that this tool does not manage). Run `add --help` to see them all.
@@ -80,7 +96,7 @@ Useful options: `--ip`, `--ttl`, `--dry-run` (preview only), `--json`, `--previo
 | 0 | everything is fine |
 | 1 | connecting, writing or checking failed |
 | 2 | invalid options or settings |
-| 3 | there are conflicts, or `status` found differences |
+| 3 | there are conflicts, `status` found differences, or `fingerprint` found an unconfirmed certificate |
 
 ## Settings
 
@@ -88,7 +104,7 @@ Command line options take precedence over environment variables, which take prec
 
 | Variable | Default | Description |
 |---|---|---|
-| `UNIFI_HOST` | – | address of the gateway |
+| `UNIFI_HOST` | – | address of the gateway, HTTPS only |
 | `UNIFI_API_KEY` | – | API key |
 | `LANCACHE_IP` | – | IP address of the LanCache |
 | `UI_PASSWORD` | random | password for the web UI |
@@ -96,7 +112,8 @@ Command line options take precedence over environment variables, which take prec
 | `EXCLUDE` | – | services that `add` skips when all services are selected |
 | `RECORD_TTL` | `60` | TTL of the records in seconds |
 | `UNIFI_SITE` | `default` | UniFi site |
-| `UNIFI_VERIFY_TLS` | `false` | verify the gateway's certificate |
+| `UNIFI_TLS_FINGERPRINT` | – | confirmed SHA-256 fingerprint of the gateway's certificate |
+| `UNIFI_VERIFY_TLS` | `false` | `true` checks the certificate against public authorities and the host name instead of the fingerprint |
 | `DNS_SERVER` | gateway | DNS server used by `verify` and the test in the web UI |
 | `UI_PORT` | `8080` | port of the web UI inside the container |
 | `CACHE_DOMAINS_REPO`, `CACHE_DOMAINS_BRANCH` | `uklans/cache-domains`, `master` | your own fork of the domain list |

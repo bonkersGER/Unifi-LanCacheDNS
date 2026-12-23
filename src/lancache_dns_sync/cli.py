@@ -11,10 +11,11 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__, probe, sync, verify
+from . import __version__, probe, sync, tls, verify
 from .config import ConfigError, Settings, SettingsStore, data_dir, is_rfc1918, load_env_file, normalize_ip
 from .domains import CatalogError, CatalogLoader, Service
-from .unifi import UnifiClient, UnifiError
+from .i18n import t
+from .unifi import CertificateError, UnifiClient, UnifiError
 
 OK, FAILED, USAGE, DEVIATION = 0, 1, 2, 3
 
@@ -27,6 +28,12 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--host", dest="unifi_host", help="address of the gateway (UNIFI_HOST)")
     common.add_argument("--api-key", dest="unifi_api_key", help="API key, better set via UNIFI_API_KEY")
+    common.add_argument(
+        "--fingerprint",
+        dest="unifi_tls_fingerprint",
+        metavar="SHA256",
+        help="confirmed certificate fingerprint of the gateway (UNIFI_TLS_FINGERPRINT)",
+    )
     common.add_argument("--site", dest="unifi_site", help="UniFi site (UNIFI_SITE, default: default)")
     common.add_argument("--env-file", type=Path, help="read a file with KEY=VALUE lines")
     common.add_argument("--json", action="store_true", help="print JSON")
@@ -59,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     check = commands.add_parser("verify", parents=[common, target], help="check the DNS answers of the gateway")
     check.add_argument("--wait", type=int, default=0, metavar="SEC", help="wait up to this long for new records")
     commands.add_parser("probe", parents=[common], help="use test records to check whether the gateway supports wildcards")
+    pin = commands.add_parser("fingerprint", parents=[common], help="show the certificate fingerprint of the gateway")
+    pin.add_argument("--save", action="store_true", help="confirm the certificate and save it in the data directory")
     return parser
 
 
@@ -88,7 +97,7 @@ def _choose(args: argparse.Namespace, engine: sync.Sync) -> list[Service]:
 
 
 def _settings(args: argparse.Namespace) -> Settings:
-    names = ("unifi_host", "unifi_api_key", "unifi_site", "lancache_ip", "record_ttl")
+    names = ("unifi_host", "unifi_api_key", "unifi_tls_fingerprint", "unifi_site", "lancache_ip", "record_ttl")
     return SettingsStore(data_dir()).load(**{n: getattr(args, n, None) for n in names})
 
 
@@ -110,6 +119,25 @@ def _probe(args: argparse.Namespace) -> int:
     settings = _settings(args)
     with UnifiClient(settings) as client:
         return OK if probe.run(client, settings.dns_host, lambda text: print(text, flush=True)) else FAILED
+
+
+def _fingerprint(args: argparse.Namespace) -> int:
+    settings = _settings(args)
+    settings.require("unifi_host")
+    store = SettingsStore(data_dir())
+    if args.save and "unifi_tls_fingerprint" in store.from_env():
+        raise ConfigError(t("The fingerprint is set by UNIFI_TLS_FINGERPRINT and can only be changed there"))
+    seen = tls.read_fingerprint(settings.unifi_host)
+    if args.save:
+        store.save({"unifi_tls_fingerprint": seen})
+    expected = seen if args.save else settings.unifi_tls_fingerprint
+    state = "confirmed" if seen == expected else "different from the confirmed one" if expected else "not confirmed"
+    if args.json:
+        _print_json({"host": settings.unifi_host, "fingerprint": seen, "confirmed": seen == expected})
+    else:
+        print(f"Certificate of {settings.unifi_host}: {state}")
+        print(f"UNIFI_TLS_FINGERPRINT={seen}")
+    return DEVIATION if expected and seen != expected else OK
 
 
 def _target(args: argparse.Namespace) -> int:
@@ -254,10 +282,15 @@ def main(argv: list[str] | None = None) -> int:
             from .web.app import serve
 
             return serve(args.listen, args.port)
-        return {"services": _services, "probe": _probe}.get(args.command, _target)(args)
+        return {"services": _services, "probe": _probe, "fingerprint": _fingerprint}.get(args.command, _target)(args)
     except (ConfigError, CatalogError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return USAGE
+    except CertificateError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print("The API key was not sent. If this is your gateway, set this and run the command again:", file=sys.stderr)
+        print(f"UNIFI_TLS_FINGERPRINT={exc.seen}", file=sys.stderr)
+        return FAILED
     except (UnifiError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return FAILED

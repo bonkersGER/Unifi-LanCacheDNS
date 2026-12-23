@@ -10,6 +10,7 @@ import httpx
 
 from .config import Settings
 from .i18n import t
+from .tls import PinnedContext
 
 BASE = "/proxy/network/integration/v1"
 PAGE = 200
@@ -23,6 +24,20 @@ class UnifiError(Exception):
         super().__init__(message)
         self.code = code
         self.fatal = fatal
+
+
+class CertificateError(UnifiError):
+    """Das Zertifikat ist unbekannt oder ein anderes als das bestätigte."""
+
+    def __init__(self, seen: str, expected: str):
+        template = (
+            t("The gateway presents a different certificate than the confirmed one. Fingerprint: {seen}", seen=seen)
+            if expected
+            else t("The certificate of the gateway has not been confirmed yet. Fingerprint: {seen}", seen=seen)
+        )
+        super().__init__(template, fatal=True)
+        self.seen = seen
+        self.expected = expected
 
 
 @dataclass(frozen=True)
@@ -52,10 +67,12 @@ class UnifiClient:
         settings.require("unifi_host", "unifi_api_key")
         self._site_name = settings.unifi_site or "default"
         self._site_id = ""
+        # Ohne bestätigten Fingerabdruck lehnt der Kontext jedes Zertifikat ab.
+        self._pin = None if settings.unifi_verify_tls else PinnedContext.create(settings.unifi_tls_fingerprint)
         self._http = httpx.Client(
             base_url=settings.unifi_host + BASE,
             headers={"X-API-KEY": settings.unifi_api_key, "Accept": "application/json"},
-            verify=settings.unifi_verify_tls,
+            verify=self._pin or True,
             timeout=httpx.Timeout(20, connect=6),
             follow_redirects=False,  # der API-Key darf nicht an ein anderes Ziel gehen
             trust_env=False,
@@ -79,6 +96,8 @@ class UnifiClient:
             try:
                 response = self._http.request(method, path, **kwargs)
             except httpx.HTTPError as exc:
+                if self._pin and self._pin.rejected:
+                    raise CertificateError(self._pin.seen, self._pin.expected) from exc
                 # Schreibzugriffe nie wiederholen: Sie könnten trotzdem angekommen sein.
                 if method == "GET" and not last:
                     time.sleep(attempt)

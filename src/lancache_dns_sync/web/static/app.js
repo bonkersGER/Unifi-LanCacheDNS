@@ -16,6 +16,11 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// Umbruch nur nach einem Doppelpunkt, sonst lässt sich der Fingerabdruck schlecht vergleichen
+function fingerprintBox(value) {
+  return el("p", { className: "fingerprint" }, ...value.split(/(?<=:)/).flatMap((part) => [part, el("wbr")]));
+}
+
 async function api(path, { method = "GET", body } = {}) {
   let response;
   try {
@@ -34,7 +39,9 @@ async function api(path, { method = "GET", body } = {}) {
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
   if (response.status === 401 && path !== "login") showLogin();
-  throw new Error(typeof data.detail === "string" ? data.detail : tr("error.input"));
+  const error = new Error(typeof data.detail === "string" ? data.detail : tr("error.input"));
+  error.certificate = data.certificate;
+  throw error;
 }
 
 // --- Anmeldung ---------------------------------------------------------
@@ -65,9 +72,10 @@ $("logout").addEventListener("click", async () => {
 
 // --- Übersicht ---------------------------------------------------------
 
-function banner(text) {
-  $("banner").textContent = text;
+function banner(text, certificate = null) {
+  $("banner-text").textContent = text;
   $("banner").hidden = !text;
+  $("open-certificate").hidden = !certificate;
 }
 
 async function load(refresh = false) {
@@ -76,8 +84,9 @@ async function load(refresh = false) {
     overview = await api(`overview${refresh ? "?refresh=true" : ""}`);
     services = overview.services;
     connected = Boolean(overview.udm) && !overview.error;
-    banner(overview.error);
+    banner(overview.error, overview.certificate);
     render();
+    if (overview.certificate && !document.querySelector("dialog[open]")) askCertificate(overview.certificate);
   } catch (error) {
     banner(error.message);
   } finally {
@@ -215,6 +224,46 @@ $("settings-form").addEventListener("submit", async (event) => {
   }
 });
 
+// --- Zertifikat ---------------------------------------------------------
+
+/** Zeigt den Fingerabdruck der UDM und speichert ihn erst nach Bestätigung. */
+function askCertificate(certificate, problem = "") {
+  const { host, fingerprint, expected, from_env: fromEnv } = certificate;
+  const title = tr(expected ? "cert.changed.title" : "cert.new.title");
+  const body = [
+    paragraph(tr(expected ? "cert.changed.text" : "cert.new.text", { host }), expected ? "error" : ""),
+    heading(tr("cert.fingerprint")),
+    fingerprintBox(fingerprint),
+    expected ? heading(tr("cert.expected")) : null,
+    expected ? fingerprintBox(expected) : null,
+    paragraph(tr(fromEnv ? "cert.env" : "cert.help", { host })),
+    problem ? paragraph(problem, "error") : null,
+  ];
+  if (fromEnv) {
+    work(title, body, [closeButton()]);
+    return;
+  }
+  const confirm = button(
+    tr("cert.confirm"),
+    async () => {
+      confirm.disabled = true;
+      try {
+        await api("certificate", { method: "POST", body: { fingerprint } });
+        $("work").close();
+      } catch (error) {
+        await load(); // vielleicht zeigt die UDM inzwischen wieder ein anderes
+        if (!$("app").hidden) askCertificate(overview.certificate ?? certificate, error.message);
+        return;
+      }
+      await load();
+    },
+    expected ? "primary danger" : "primary",
+  );
+  work(title, body, [closeButton("cancel"), confirm]);
+}
+
+$("open-certificate").addEventListener("click", () => askCertificate(overview.certificate));
+
 // --- Vorschau und Ausführung -------------------------------------------
 
 let busy = false;
@@ -228,6 +277,12 @@ function work(title, body, buttons) {
 
 function button(text, onclick, className = "") {
   return el("button", { type: "button", textContent: text, onclick, className });
+}
+
+/** Zeigt einen Fehler, bei Zertifikatsproblemen gleich die Bestätigung. */
+function fail(title, error) {
+  if (error.certificate) askCertificate(error.certificate);
+  else work(title, [paragraph(error.message, "error")], [closeButton()]);
 }
 
 const closeButton = (key = "close") => button(tr(key), () => $("work").close());
@@ -248,7 +303,7 @@ async function preview(action, force = false) {
   try {
     plan = await api("plan", { method: "POST", body: target });
   } catch (error) {
-    work(title, [paragraph(error.message, "error")], [closeButton()]);
+    fail(title, error);
     return;
   }
   const body = [];
@@ -287,7 +342,7 @@ async function execute(title, body) {
   try {
     await follow(title, await api("apply", { method: "POST", body }));
   } catch (error) {
-    work(title, [paragraph(error.message, "error")], [closeButton()]);
+    fail(title, error);
   } finally {
     busy = false;
   }
@@ -353,7 +408,7 @@ $("verify").addEventListener("click", async () => {
       [closeButton()],
     );
   } catch (error) {
-    work(title, [paragraph(error.message, "error")], [closeButton()]);
+    fail(title, error);
   }
 });
 

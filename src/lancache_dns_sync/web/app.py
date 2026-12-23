@@ -16,11 +16,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import __version__, sync, verify
+from .. import __version__, sync, tls, verify
 from ..config import ConfigError, Settings, SettingsStore, data_dir, is_rfc1918, normalize_host
 from ..domains import CatalogError, CatalogLoader
 from ..i18n import localize, t
-from ..unifi import UnifiClient, UnifiError
+from ..unifi import CertificateError, UnifiClient, UnifiError
 from .auth import COOKIE, SESSION_SECONDS, Auth
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,10 @@ class Target(BaseModel):
 
 class Apply(Target):
     digest: str
+
+
+class Confirm(BaseModel):
+    fingerprint: str = Field(max_length=200)
 
 
 class Names(BaseModel):
@@ -116,7 +120,18 @@ def create_app(password: str) -> FastAPI:
 
     @app.exception_handler(UnifiError)
     def udm_error(request: Request, exc: Exception) -> JSONResponse:
-        return problem(request, exc.args[0], 502)
+        response = {"detail": localize(exc.args[0], language(request))}
+        if isinstance(exc, CertificateError):
+            response["certificate"] = certificate(exc)
+        return JSONResponse(response, 502)
+
+    def certificate(exc: CertificateError) -> dict:
+        return {
+            "host": store.load().unifi_host,
+            "fingerprint": exc.seen,
+            "expected": exc.expected,
+            "from_env": "unifi_tls_fingerprint" in store.from_env(),
+        }
 
     @app.exception_handler(HTTPException)
     def refused(request: Request, exc: HTTPException) -> JSONResponse:
@@ -192,15 +207,36 @@ def create_app(password: str) -> FastAPI:
             # Sonst ließe sich der gespeicherte Key an eine fremde Adresse schicken.
             if current.unifi_api_key and current.unifi_host and normalize_host(body.unifi_host) != current.unifi_host:
                 raise HTTPException(422, t("New gateway address: please enter the API key again"))
+        if normalize_host(body.unifi_host) != current.unifi_host:
+            changes["unifi_tls_fingerprint"] = ""  # gehört zur alten Adresse
         store.save(changes)
         return get_settings()
+
+    @app.post("/api/certificate", dependencies=signed_in)
+    def confirm_certificate(body: Confirm) -> dict:
+        """Speichert den im WebUI bestätigten Fingerabdruck."""
+        settings = store.load()
+        settings.require("unifi_host")
+        if "unifi_tls_fingerprint" in store.from_env():
+            raise HTTPException(
+                409, t("The fingerprint is set by UNIFI_TLS_FINGERPRINT and can only be changed there")
+            )
+        try:
+            seen = tls.read_fingerprint(settings.unifi_host)
+        except OSError as exc:
+            raise UnifiError(t("Gateway not reachable: {error}", error=str(exc)), fatal=True) from exc
+        # Nur speichern, was auch angezeigt wurde.
+        if seen != tls.parse_fingerprint(body.fingerprint):
+            raise HTTPException(409, t("The certificate has changed again. Please check the new fingerprint."))
+        store.save({"unifi_tls_fingerprint": seen})
+        return {"ok": True}
 
     # --- Einträge -------------------------------------------------------
 
     @app.get("/api/overview", dependencies=signed_in)
     def overview(lang: Lang, refresh: bool = False) -> dict:
         catalog = loader.load(refresh)
-        result: dict = {"source": catalog.source, "loaded_at": catalog.loaded_at, "udm": None, "error": ""}
+        result: dict = {"source": catalog.source, "loaded_at": catalog.loaded_at, "udm": None, "error": "", "certificate": None}
         rows = {
             s.name: {"name": s.name, "title": s.title, "domains": s.domains, "total": len(s.domains), "state": "unknown"}
             for s in catalog.services
@@ -214,6 +250,8 @@ def create_app(password: str) -> FastAPI:
                     row.update(asdict(status), state=status.state)
         except (UnifiError, ConfigError) as exc:
             result["error"] = localize(exc.args[0], lang)
+            if isinstance(exc, CertificateError):
+                result["certificate"] = certificate(exc)
         return {**result, "services": list(rows.values())}
 
     @app.post("/api/plan", dependencies=signed_in)

@@ -33,7 +33,7 @@ def udm():
 def isolated(monkeypatch, tmp_path):
     """Kein Test darf echte Zugangsdaten, das Netz oder das Datenverzeichnis nutzen."""
     for name in (
-        "UNIFI_HOST UNIFI_API_KEY UNIFI_SITE UNIFI_VERIFY_TLS LANCACHE_IP RECORD_TTL DNS_SERVER "
+        "UNIFI_HOST UNIFI_API_KEY UNIFI_TLS_FINGERPRINT UNIFI_SITE UNIFI_VERIFY_TLS LANCACHE_IP RECORD_TTL DNS_SERVER "
         "SERVICES EXCLUDE UI_PASSWORD CACHE_DOMAINS_REPO CACHE_DOMAINS_BRANCH"
     ).split():
         monkeypatch.delenv(name, raising=False)
@@ -46,5 +46,6 @@ def isolated(monkeypatch, tmp_path):
 def env(monkeypatch, udm):
     monkeypatch.setenv("UNIFI_HOST", udm.url)
     monkeypatch.setenv("UNIFI_API_KEY", API_KEY)
+    monkeypatch.setenv("UNIFI_TLS_FINGERPRINT", udm.fingerprint)
     monkeypatch.setenv("LANCACHE_IP", IP)
     return udm

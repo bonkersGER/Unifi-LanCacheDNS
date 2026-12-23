@@ -58,6 +58,17 @@
   "settings.env": "Locked fields are set by environment variables.",
   "settings.save": "Save and connect",
 
+  "cert.new.title": "Confirm the certificate",
+  "cert.new.text": "This is the first connection to {host}. The API key is only sent once you have confirmed that this certificate belongs to your gateway.",
+  "cert.changed.title": "The certificate has changed",
+  "cert.changed.text": "{host} presents a different certificate than the one you confirmed. That is normal after it was renewed or replaced. Otherwise, another device may be posing as your gateway. The API key was not sent.",
+  "cert.fingerprint": "SHA-256 fingerprint",
+  "cert.expected": "Confirmed so far",
+  "cert.help": "To compare, open {host} in your browser and look up the SHA-256 fingerprint in the certificate details. It is best to do this while there are no guests on the network.",
+  "cert.env": "The fingerprint is set by the environment variable UNIFI_TLS_FINGERPRINT. Change it there and restart the container.",
+  "cert.confirm": "Confirm and connect",
+  "cert.open": "Check certificate",
+
   "title.add": "Create records",
   "title.update": "Update records",
   "title.remove": "Delete records",

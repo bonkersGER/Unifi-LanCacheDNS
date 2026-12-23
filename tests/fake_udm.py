@@ -5,21 +5,63 @@ Zum Ausprobieren des WebUI ohne echte UDM: python tests/fake_udm.py
 
 from __future__ import annotations
 
+import datetime
 import json
 import socket
+import ssl
+import tempfile
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import dns.flags
 import dns.message
 import dns.rcode
 import dns.rrset
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 API_KEY = "test-key"
 SITE = "11111111-2222-3333-4444-555555555555"
 BASE = "/proxy/network/integration/v1"
+
+
+class QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        pass  # abgebrochene Verbindungen gehören zu den Tests
+
+
+def self_signed(context: ssl.SSLContext, expired: bool = False) -> str:
+    """Lädt ein neues, selbst signiertes Zertifikat und liefert dessen Fingerabdruck."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "unifi.local")])
+    now = datetime.datetime.now(datetime.UTC)
+    end = now + datetime.timedelta(days=-1 if expired else 30)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=60))
+        .not_valid_after(end)
+        .sign(key, hashes.SHA256())
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "udm.pem"
+        path.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            )
+            + certificate.public_bytes(serialization.Encoding.PEM)
+        )
+        context.load_cert_chain(path)
+    return certificate.fingerprint(hashes.SHA256()).hex(":").upper()
 
 
 class FakeUdm:
@@ -30,19 +72,31 @@ class FakeUdm:
         self.fail: dict[str, tuple[int, str]] = {}  # Domain -> (Status, Meldung)
         self.queue: list[int] = []  # Statuscodes für die nächsten Anfragen
         self.truncate = False
+        self.requests = 0  # angekommene API-Anfragen, egal ob erfolgreich
         self.lock = threading.Lock()
-        self.http = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
+        self.http = QuietServer(("127.0.0.1", port), self._handler())
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.fingerprint = self_signed(self.tls)
+        self.http.socket = self.tls.wrap_socket(self.http.socket, server_side=True, do_handshake_on_connect=False)
+        self.cache = QuietServer(("127.0.0.1", 0), self._handler())  # LanCache, wie im Original ohne TLS
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.bind(("127.0.0.1", dns_port))
-        self.url = f"http://127.0.0.1:{self.http.server_port}"
+        self.url = f"https://127.0.0.1:{self.http.server_port}"
+        self.cache_address = f"127.0.0.1:{self.cache.server_port}"
         self.dns_port = self.udp.getsockname()[1]
-        threading.Thread(target=self.http.serve_forever, args=(0.02,), daemon=True).start()
+        for server in (self.http, self.cache):
+            threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
         threading.Thread(target=self._dns, daemon=True).start()
 
     def close(self) -> None:
-        self.http.shutdown()
-        self.http.server_close()
+        for server in (self.http, self.cache):
+            server.shutdown()
+            server.server_close()
         self.udp.close()
+
+    def renew_certificate(self, expired: bool = False) -> str:
+        self.fingerprint = self_signed(self.tls, expired)
+        return self.fingerprint
 
     def seed(self, domain: str, value: str, ttl: int = 60, enabled: bool = True, type: str = "A_RECORD") -> str:
         record_id = str(uuid.uuid4())
@@ -68,6 +122,7 @@ class FakeUdm:
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/lancache-heartbeat":
             return 204, {}
+        self.requests += 1
         if key != API_KEY:
             return 401, {"code": "api.authentication.missing-credentials", "message": "Missing credentials"}
         if self.queue and (status := self.queue.pop(0)) != 200:
@@ -179,5 +234,6 @@ if __name__ == "__main__":
     udm.seed("nas.home.lan", "192.168.1.20")
     udm.seed("lancache.steamcontent.com", "10.0.0.3")
     udm.seed("download.epicgames.com", "10.0.0.99")
-    print(f"UDM: {udm.url}  API-Key: {API_KEY}  DNS-Port: {udm.dns_port}", flush=True)
+    print(f"Gateway: {udm.url}  API key: {API_KEY}  DNS port: {udm.dns_port}", flush=True)
+    print(f"UNIFI_TLS_FINGERPRINT={udm.fingerprint}", flush=True)
     threading.Event().wait()

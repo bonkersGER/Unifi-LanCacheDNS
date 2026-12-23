@@ -25,8 +25,8 @@ def test_add_status_remove(env, capsys):
 
 
 def test_everything_by_parameter(udm):
-    args = ["add", "--host", udm.url, "--api-key", API_KEY, "--ip", "10.1.1.1", "--ttl", "30", "--all", "--exclude", "wsus"]
-    assert main(args) == OK
+    gateway = ["--host", udm.url, "--api-key", API_KEY, "--fingerprint", udm.fingerprint]
+    assert main(["add", *gateway, "--ip", "10.1.1.1", "--ttl", "30", "--all", "--exclude", "wsus"]) == OK
     assert len(udm.records) == 4
     assert {(r["ipv4Address"], r["ttlSeconds"]) for r in udm.records.values()} == {("10.1.1.1", 30)}
 
@@ -93,7 +93,7 @@ def test_verify_checks_wildcards_and_wrong_answers(udm):
 
 
 def test_cache_heartbeat(udm):
-    assert verify.check_cache(udm.url.removeprefix("http://")) == (True, "fake-lancache")
+    assert verify.check_cache(udm.cache_address) == (True, "fake-lancache")
 
 
 def test_probe_cleans_up(udm, monkeypatch):
@@ -101,7 +101,8 @@ def test_probe_cleans_up(udm, monkeypatch):
     monkeypatch.setattr(probe.time, "sleep", lambda s: None)
     udm.seed("nas.home.lan", "192.168.1.20")
     lines: list[str] = []
-    with UnifiClient(Settings(unifi_host=udm.url, unifi_api_key=API_KEY)) as client:
+    settings = Settings(unifi_host=udm.url, unifi_api_key=API_KEY, unifi_tls_fingerprint=udm.fingerprint)
+    with UnifiClient(settings) as client:
         assert probe.run(client, "127.0.0.1", lines.append, port=udm.dns_port)
     assert udm.a_records() == {"nas.home.lan": "192.168.1.20"}
     assert any("Wildcard record: after" in line for line in lines)
@@ -113,7 +114,7 @@ def test_probe_cleans_up(udm, monkeypatch):
 def test_host_and_ip_validation():
     assert normalize_host("192.168.1.1/") == "https://192.168.1.1"
     assert normalize_host("https://unifi.lan:8443") == "https://unifi.lan:8443"
-    for bad in ("https://udm/network", "ftp://udm", "https://a@b", "https://udm:abc", "a b"):
+    for bad in ("https://udm/network", "http://udm", "HTTP://192.168.1.1", "ftp://udm", "https://a@b", "https://udm:abc", "a b"):
         with pytest.raises(ConfigError):
             normalize_host(bad)
     for bad in ("10.0.0", "127.0.0.1", "0.0.0.0", "fd00::1", "lancache"):

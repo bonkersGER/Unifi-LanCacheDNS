@@ -108,6 +108,11 @@ button.primary.danger { background: var(--red); border-color: var(--red); color:
 .led.conflict, .led.bad { background: var(--red); }
 
 .banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
   margin: 0 0 1rem;
   padding: .75rem 1rem;
   border: 1px solid var(--red);
@@ -188,6 +193,14 @@ dialog .error { margin-top: .75rem; }
   font: .8125rem/1.7 var(--mono);
 }
 .list li { overflow-wrap: anywhere; }
+.fingerprint {
+  margin: 0;
+  padding: .5rem .75rem;
+  background: var(--bg);
+  border-radius: 8px;
+  font: .875rem/1.7 var(--mono);
+}
+.banner span { overflow-wrap: anywhere; flex: 1 1 20rem; }
 
 @media (max-width: 40rem) {
   .route { flex-wrap: wrap; }

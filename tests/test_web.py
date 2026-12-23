@@ -97,6 +97,7 @@ def test_settings_keep_the_key_secret(udm, web):
     body = {"unifi_host": udm.url, "unifi_api_key": API_KEY, "unifi_site": "default", "lancache_ip": IP, "record_ttl": 60}
     response = web.put("/api/settings", json=body)
     assert response.status_code == 200 and response.json()["api_key_set"]
+    assert web.post("/api/certificate", json={"fingerprint": udm.fingerprint}).status_code == 200
     assert API_KEY not in response.text and API_KEY not in web.get("/api/settings").text
     assert web.get("/api/overview").json()["udm"]["version"] == "11.1.61"
     # ohne Key darf sich die Adresse nicht ändern, alles andere schon

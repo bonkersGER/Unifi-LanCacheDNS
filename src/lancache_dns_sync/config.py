@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .i18n import t
+from .tls import parse_fingerprint
 
 RFC1918 = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
@@ -19,6 +20,7 @@ ENV_NAMES = {
     "unifi_host": "UNIFI_HOST",
     "unifi_api_key": "UNIFI_API_KEY",
     "unifi_site": "UNIFI_SITE",
+    "unifi_tls_fingerprint": "UNIFI_TLS_FINGERPRINT",
     "unifi_verify_tls": "UNIFI_VERIFY_TLS",
     "lancache_ip": "LANCACHE_IP",
     "record_ttl": "RECORD_TTL",
@@ -35,6 +37,7 @@ class Settings:
     unifi_host: str = ""
     unifi_api_key: str = ""
     unifi_site: str = "default"
+    unifi_tls_fingerprint: str = ""
     unifi_verify_tls: bool = False
     lancache_ip: str = ""
     record_ttl: int = 60
@@ -64,12 +67,16 @@ def normalize_host(value: str) -> str:
     if "://" not in value:
         value = "https://" + value
     parts = urlsplit(value)
+    if parts.scheme == "http":
+        raise ConfigError(
+            t("The gateway address must use https://, otherwise the API key would be sent unencrypted")
+        )
     try:
         port = parts.port
     except ValueError:
         port = -1
     if (
-        parts.scheme not in ("https", "http")
+        parts.scheme != "https"
         or not parts.hostname
         or port == -1
         or parts.path
@@ -115,6 +122,11 @@ def _clean(name: str, value: object) -> object:
         return normalize_host(str(value))
     if name == "lancache_ip":
         return normalize_ip(str(value))
+    if name == "unifi_tls_fingerprint":
+        fingerprint = parse_fingerprint(str(value)) if str(value).strip() else ""
+        if fingerprint is None:
+            raise ConfigError(t("The fingerprint must be a SHA-256 value with 64 hexadecimal digits"))
+        return fingerprint
     if name == "unifi_verify_tls":
         return _bool(value)
     if name == "record_ttl":

@@ -46,6 +46,12 @@ GERMAN = {
     "The gateway address must be an IP or host name without a path, e.g. 192.168.1.1": (
         "Die UDM-Adresse muss eine IP oder ein Hostname ohne Pfad sein, z. B. 192.168.1.1"
     ),
+    "The gateway address must use https://, otherwise the API key would be sent unencrypted": (
+        "Die UDM-Adresse muss https:// verwenden, sonst würde der API-Key unverschlüsselt gesendet"
+    ),
+    "The fingerprint must be a SHA-256 value with 64 hexadecimal digits": (
+        "Der Fingerabdruck muss ein SHA-256-Wert mit 64 Hexadezimalziffern sein"
+    ),
     "LanCache IP": "LanCache-IP",
     "{label} is not a valid IPv4 address: {value}": "{label} ist keine gültige IPv4-Adresse: {value}",
     "{label} cannot be used on the network: {value}": "{label} ist im Netzwerk nicht erreichbar: {value}",
@@ -58,6 +64,12 @@ GERMAN = {
     # Dienste
     "Unknown service: {names}. Available: {available}": "Unbekannter Dienst: {names}. Verfügbar: {available}",
     # UniFi
+    "The certificate of the gateway has not been confirmed yet. Fingerprint: {seen}": (
+        "Das Zertifikat der UDM ist noch nicht bestätigt. Fingerabdruck: {seen}"
+    ),
+    "The gateway presents a different certificate than the confirmed one. Fingerprint: {seen}": (
+        "Die UDM zeigt ein anderes Zertifikat als das bestätigte. Fingerabdruck: {seen}"
+    ),
     "Gateway not reachable: {error}": "UDM nicht erreichbar: {error}",
     "The gateway rejects the API key (invalid or missing permissions)": (
         "Die UDM lehnt den API-Key ab (ungültig oder ohne Rechte)"
@@ -83,6 +95,12 @@ GERMAN = {
     "New gateway address: please enter the API key again": "Neue UDM-Adresse: Bitte den API-Key erneut eingeben",
     "The records on the gateway have changed. Please reload the preview.": (
         "Der Stand auf der UDM hat sich geändert. Bitte die Vorschau neu laden."
+    ),
+    "The fingerprint is set by UNIFI_TLS_FINGERPRINT and can only be changed there": (
+        "Der Fingerabdruck ist durch UNIFI_TLS_FINGERPRINT gesetzt und lässt sich nur dort ändern"
+    ),
+    "The certificate has changed again. Please check the new fingerprint.": (
+        "Das Zertifikat hat sich erneut geändert. Bitte den neuen Fingerabdruck prüfen."
     ),
     "Operation aborted: {error}": "Vorgang abgebrochen: {error}",
 }

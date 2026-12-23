@@ -14,9 +14,15 @@ from lancache_dns_sync.unifi import UnifiClient, UnifiError
 STEAM = "lancache.steamcontent.com"
 
 
+def connect(udm, key=API_KEY, **kwargs):
+    return UnifiClient(
+        Settings(unifi_host=udm.url, unifi_api_key=key, unifi_tls_fingerprint=udm.fingerprint, **kwargs)
+    )
+
+
 @pytest.fixture
 def client(udm):
-    with UnifiClient(Settings(unifi_host=udm.url, unifi_api_key=API_KEY)) as c:
+    with connect(udm) as c:
         yield c
 
 
@@ -227,10 +233,10 @@ def test_retries_reads_but_not_writes(udm, client):
 
 
 def test_wrong_key_old_version_and_unknown_site(udm, client):
-    with UnifiClient(Settings(unifi_host=udm.url, unifi_api_key="falsch")) as bad:
+    with connect(udm, "falsch") as bad:
         with pytest.raises(UnifiError, match="API key"):
             bad.check()
-    with UnifiClient(Settings(unifi_host=udm.url, unifi_api_key=API_KEY, unifi_site="keller")) as bad:
+    with connect(udm, unifi_site="keller") as bad:
         with pytest.raises(UnifiError, match="keller.*default"):
             bad.check()
     udm.version = "9.5.21"

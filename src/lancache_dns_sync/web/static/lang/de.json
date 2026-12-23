@@ -58,6 +58,17 @@
   "settings.env": "Gesperrte Felder sind per Umgebungsvariable gesetzt.",
   "settings.save": "Speichern und verbinden",
 
+  "cert.new.title": "Zertifikat bestätigen",
+  "cert.new.text": "Das ist die erste Verbindung zu {host}. Der API-Key wird erst gesendet, wenn du bestätigt hast, dass dieses Zertifikat zu deiner UDM gehört.",
+  "cert.changed.title": "Das Zertifikat hat sich geändert",
+  "cert.changed.text": "{host} zeigt ein anderes Zertifikat als das bestätigte. Das ist normal, wenn es erneuert oder ausgetauscht wurde. Sonst gibt sich womöglich ein anderes Gerät als deine UDM aus. Der API-Key wurde nicht gesendet.",
+  "cert.fingerprint": "SHA-256-Fingerabdruck",
+  "cert.expected": "Bisher bestätigt",
+  "cert.help": "Zum Vergleichen {host} im Browser öffnen und in den Zertifikatsdetails den SHA-256-Fingerabdruck nachsehen. Am besten, solange keine Gäste im Netz sind.",
+  "cert.env": "Der Fingerabdruck ist durch die Umgebungsvariable UNIFI_TLS_FINGERPRINT gesetzt. Ändere ihn dort und starte den Container neu.",
+  "cert.confirm": "Bestätigen und verbinden",
+  "cert.open": "Zertifikat prüfen",
+
   "title.add": "Einträge erstellen",
   "title.update": "Einträge aktualisieren",
   "title.remove": "Einträge löschen",

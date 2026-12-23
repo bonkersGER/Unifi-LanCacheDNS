@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "cryptography>=43"]
 
 [project.scripts]
 lancache-dns-sync = "lancache_dns_sync.cli:main"

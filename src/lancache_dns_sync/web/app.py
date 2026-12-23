@@ -1,0 +1,292 @@
+"""WebUI und JSON-API."""
+
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+import threading
+from dataclasses import asdict
+from pathlib import Path
+from typing import Literal
+
+import uvicorn
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .. import __version__, sync, verify
+from ..config import ConfigError, Settings, SettingsStore, data_dir, is_rfc1918, normalize_host
+from ..domains import CatalogError, CatalogLoader
+from ..unifi import UnifiClient, UnifiError
+from .auth import COOKIE, SESSION_SECONDS, Auth
+
+log = logging.getLogger(__name__)
+STATIC = Path(__file__).parent / "static"
+HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-cache",
+}
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=500)
+
+
+class SettingsIn(BaseModel):
+    unifi_host: str = Field(max_length=300)
+    unifi_api_key: str = Field(default="", max_length=500)  # leer = unverändert
+    unifi_site: str = Field(default="default", max_length=200)
+    lancache_ip: str = Field(max_length=50)
+    record_ttl: int = 60
+
+
+class Target(BaseModel):
+    action: Literal["add", "update", "remove"]
+    services: list[str] = Field(max_length=500)
+    force: bool = False
+
+
+class Apply(Target):
+    digest: str
+
+
+class Names(BaseModel):
+    services: list[str] = Field(max_length=500)
+
+
+class Job:
+    """Der laufende oder letzte Schreibvorgang. Es gibt immer nur einen."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.running = False
+        self.total = 0
+        self.log: list[dict] = []
+        self.skipped = 0
+        self.error = ""
+
+    def view(self) -> dict:
+        failed = [e for e in self.log if e["error"]]
+        return {
+            "running": self.running,
+            "total": self.total,
+            "done": len(self.log) - len(failed),
+            "failed": failed,
+            "skipped": self.skipped,
+            "error": self.error,
+        }
+
+
+def create_app(password: str) -> FastAPI:
+    app = FastAPI(title="LanCache DNS Sync", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    auth = Auth(password)
+    store = SettingsStore(data_dir())
+    loader = CatalogLoader(data_dir())
+    job = Job()
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # Zusätzlich zu SameSite=Strict: Fremde Seiten können diesen Header nicht setzen.
+        if request.method not in ("GET", "HEAD") and request.headers.get("X-Requested-By") != "lcds":
+            return JSONResponse({"detail": "Anfrage abgelehnt"}, 403)
+        response = await call_next(request)
+        response.headers.update(HEADERS)
+        return response
+
+    @app.exception_handler(ConfigError)
+    @app.exception_handler(CatalogError)
+    def bad_input(_: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(UnifiError)
+    def udm_error(_: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, 502)
+
+    def session(request: Request) -> None:
+        if not auth.valid(request.cookies.get(COOKIE)):
+            raise HTTPException(401, "Bitte anmelden")
+
+    signed_in = [Depends(session)]
+
+    def engine(client: UnifiClient, settings: Settings, force: bool = False) -> sync.Sync:
+        return sync.Sync(
+            loader.load(),
+            client.records(),
+            sync.State(data_dir()),
+            settings.lancache_ip,
+            settings.record_ttl,
+            force=force,
+        )
+
+    def configured() -> Settings:
+        settings = store.load()
+        settings.require("unifi_host", "unifi_api_key", "lancache_ip")
+        return settings
+
+    def make_plan(client: UnifiClient, settings: Settings, target: Target) -> tuple[sync.Sync, sync.Plan]:
+        # Übernehmen fremder Einträge gibt es nur beim Einrichten, nie beim Löschen.
+        current = engine(client, settings, target.force and target.action == "add")
+        return current, current.plan(target.action, current.catalog.select(target.services))
+
+    # --- Anmeldung ------------------------------------------------------
+
+    @app.post("/api/login")
+    def login(body: Login, request: Request, response: Response) -> dict:
+        try:
+            token = auth.login(body.password, request.client.host if request.client else "")
+        except PermissionError as exc:
+            raise HTTPException(429, str(exc)) from exc
+        if not token:
+            raise HTTPException(401, "Falsches Passwort")
+        response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict")
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(request: Request, response: Response) -> dict:
+        auth.logout(request.cookies.get(COOKIE))
+        response.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    # --- Einstellungen --------------------------------------------------
+
+    @app.get("/api/settings", dependencies=signed_in)
+    def get_settings() -> dict:
+        settings = store.load()
+        view = asdict(settings)
+        view["unifi_api_key"] = ""  # der Key verlässt den Server nie
+        return {
+            "values": view,
+            "api_key_set": bool(settings.unifi_api_key),
+            "from_env": sorted(store.from_env()),
+            "ip_is_private": not settings.lancache_ip or is_rfc1918(settings.lancache_ip),
+        }
+
+    @app.put("/api/settings", dependencies=signed_in)
+    def put_settings(body: SettingsIn) -> dict:
+        if job.running:
+            raise HTTPException(409, "Es läuft gerade ein Vorgang")
+        changes = body.model_dump()
+        current = store.load()
+        if not body.unifi_api_key.strip():
+            del changes["unifi_api_key"]
+            # Sonst ließe sich der gespeicherte Key an eine fremde Adresse schicken.
+            if current.unifi_api_key and current.unifi_host and normalize_host(body.unifi_host) != current.unifi_host:
+                raise HTTPException(422, "Neue UDM-Adresse: Bitte den API-Key erneut eingeben")
+        store.save(changes)
+        return get_settings()
+
+    # --- Einträge -------------------------------------------------------
+
+    @app.get("/api/overview", dependencies=signed_in)
+    def overview(refresh: bool = False) -> dict:
+        catalog = loader.load(refresh)
+        result: dict = {"source": catalog.source, "loaded_at": catalog.loaded_at, "udm": None, "error": ""}
+        rows = {
+            s.name: {"name": s.name, "title": s.title, "domains": s.domains, "total": len(s.domains), "state": "unknown"}
+            for s in catalog.services
+        }
+        try:
+            settings = configured()
+            with UnifiClient(settings) as client:
+                result["udm"] = client.check()
+                for status in engine(client, settings).status():
+                    row = rows.setdefault(status.name, {"domains": []})
+                    row.update(asdict(status), state=status.state)
+        except (UnifiError, ConfigError) as exc:
+            result["error"] = str(exc)
+        return {**result, "services": list(rows.values())}
+
+    @app.post("/api/plan", dependencies=signed_in)
+    def plan(body: Target) -> dict:
+        settings = configured()
+        with UnifiClient(settings) as client:
+            _, found = make_plan(client, settings, body)
+        return {
+            "digest": found.digest,
+            "actions": [asdict(a) for a in found.actions],
+            "conflicts": [asdict(c) for c in found.conflicts],
+        }
+
+    @app.post("/api/apply", dependencies=signed_in)
+    def apply(body: Apply) -> dict:
+        settings = configured()
+        if not job.lock.acquire(blocking=False):
+            raise HTTPException(409, "Es läuft bereits ein Vorgang")
+        client = None
+        try:
+            client = UnifiClient(settings)
+            current, found = make_plan(client, settings, body)
+            if found.digest != body.digest:
+                raise HTTPException(409, "Der Stand auf der UDM hat sich geändert. Bitte die Vorschau neu laden.")
+            job.running, job.total, job.log, job.skipped, job.error = True, len(found.actions), [], 0, ""
+            threading.Thread(target=run_job, args=(client, current, found), daemon=True).start()
+        except BaseException:
+            job.running = False
+            if client:
+                client.close()
+            job.lock.release()
+            raise
+        return job.view()
+
+    def run_job(client: UnifiClient, current: sync.Sync, found: sync.Plan) -> None:
+        def progress(action: sync.Action, error: str | None) -> None:
+            job.log.append({"kind": action.kind, "domain": action.domain, "error": error or ""})
+
+        try:
+            result = sync.apply(found, client, current.state, current.ip, current.ttl, progress)
+            job.skipped = result.skipped
+        except Exception as exc:
+            log.exception("Vorgang abgebrochen")
+            job.error = f"Vorgang abgebrochen: {type(exc).__name__}"
+        finally:
+            client.close()
+            job.running = False
+            job.lock.release()
+
+    @app.get("/api/job", dependencies=signed_in)
+    def job_state() -> dict:
+        return job.view()
+
+    @app.post("/api/verify", dependencies=signed_in)
+    def check(body: Names) -> dict:
+        settings = configured()
+        services = [s for s in loader.load().services if s.name in set(body.services)]
+        cache_ok, note = verify.check_cache(settings.lancache_ip)
+        try:
+            checks = verify.check_domains(
+                settings.dns_host, [d for s in services for d in s.domains], settings.lancache_ip
+            )
+        except OSError as exc:
+            raise HTTPException(502, f"DNS-Server {settings.dns_host} ist nicht auflösbar") from exc
+        return {
+            "cache": {"ok": cache_ok, "note": note, "ip": settings.lancache_ip},
+            "total": len(checks),
+            "failed": [asdict(c) for c in checks if not c.ok],
+            "ipv6": [c.domain for c in checks if c.ipv6],
+        }
+
+    @app.get("/healthz")
+    def healthz() -> dict:
+        return {"ok": True, "version": __version__}
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def serve(listen: str, port: int) -> int:
+    password = os.environ.get("UI_PASSWORD", "").strip()
+    if not password:
+        password = secrets.token_urlsafe(9)
+        log.warning("UI_PASSWORD ist nicht gesetzt. Passwort bis zum nächsten Start: %s", password)
+    SettingsStore(data_dir()).load()  # ungültige Einstellungen sofort melden
+    log.info("WebUI auf Port %d", port)
+    uvicorn.run(create_app(password), host=listen, port=port, log_level="warning")
+    return 0

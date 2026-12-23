@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>LanCache DNS Sync</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <noscript>Diese Oberfläche braucht JavaScript.</noscript>
+
+  <main id="login" class="login" hidden>
+    <form id="login-form">
+      <h1>LanCache DNS Sync</h1>
+      <label for="password">Passwort</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <p class="error" id="login-error" role="alert"></p>
+      <button class="primary">Anmelden</button>
+    </form>
+  </main>
+
+  <div id="app" hidden>
+    <header class="top">
+      <h1>LanCache DNS Sync</h1>
+      <nav>
+        <button id="open-settings">Einstellungen</button>
+        <button id="logout">Abmelden</button>
+      </nav>
+    </header>
+
+    <section class="route" aria-label="Verbindung">
+      <div class="node">
+        <span class="led" id="udm-led"></span>
+        <div><strong id="udm-name">UDM</strong><small id="udm-info">Verbinde …</small></div>
+      </div>
+      <span class="cable" aria-hidden="true"></span>
+      <div class="node">
+        <span class="led" id="cache-led"></span>
+        <div><strong>LanCache</strong><small id="cache-info">nicht geprüft</small></div>
+      </div>
+      <button id="verify">Funktionstest</button>
+    </section>
+
+    <p class="banner" id="banner" role="alert" hidden></p>
+
+    <section class="tools" aria-label="Dienste filtern">
+      <input id="search" type="search" placeholder="Dienst oder Domain suchen" aria-label="Dienst oder Domain suchen">
+      <div class="row">
+        <button id="select-all">Alle</button>
+        <button id="select-none">Keine</button>
+        <button id="refresh">Neu laden</button>
+      </div>
+    </section>
+
+    <section id="services" class="ports" aria-label="Dienste"></section>
+    <p id="empty" class="empty" hidden>Kein Dienst passt zur Suche.</p>
+    <p id="source" class="source"></p>
+
+    <footer class="actions">
+      <span id="selection" aria-live="polite"></span>
+      <div class="row">
+        <button id="remove" class="danger">Löschen</button>
+        <button id="update">Aktualisieren</button>
+        <button id="add" class="primary">Erstellen</button>
+      </div>
+    </footer>
+  </div>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <h2 id="settings-title">Einstellungen</h2>
+      <label for="unifi_host">Adresse der UDM</label>
+      <input id="unifi_host" name="unifi_host" placeholder="192.168.1.1" required>
+      <label for="unifi_api_key">API-Key</label>
+      <input id="unifi_api_key" name="unifi_api_key" type="password" autocomplete="off" aria-describedby="key-hint">
+      <small id="key-hint"></small>
+      <label for="lancache_ip">IP des LanCache-Servers</label>
+      <input id="lancache_ip" name="lancache_ip" placeholder="10.0.0.3" inputmode="decimal" required>
+      <div class="pair">
+        <div>
+          <label for="unifi_site">Site</label>
+          <input id="unifi_site" name="unifi_site" required>
+        </div>
+        <div>
+          <label for="record_ttl">TTL in Sekunden</label>
+          <input id="record_ttl" name="record_ttl" type="number" min="1" max="86400" required>
+        </div>
+      </div>
+      <small id="env-hint" hidden>Gesperrte Felder sind per Umgebungsvariable gesetzt.</small>
+      <p class="error" id="settings-error" role="alert"></p>
+      <div class="row end">
+        <button type="button" data-close>Abbrechen</button>
+        <button class="primary">Speichern und verbinden</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="work" aria-labelledby="work-title">
+    <h2 id="work-title"></h2>
+    <div id="work-body"></div>
+    <div class="row end" id="work-buttons"></div>
+  </dialog>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

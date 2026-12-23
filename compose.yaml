@@ -1,0 +1,13 @@
+services:
+  lancache-dns-sync:
+    image: ghcr.io/bonkersger/unifi-lancachedns:latest
+    container_name: lancache-dns-sync
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - data:/data
+
+volumes:
+  data:

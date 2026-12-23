@@ -26,13 +26,15 @@ The web UI is password-protected, available in English and German, and follows t
 
 ## Getting started with the web UI
 
-1. Copy `.env.example` to `.env` and fill it in.
-
-2. While the repository is private, log in to the registry once. Use a GitHub token (classic) with the `read:packages` scope as the password:
+1. Create a folder on your Docker host and download the two files you need:
 
    ```bash
-   docker login ghcr.io
+   mkdir lancache-dns-sync && cd lancache-dns-sync
+   curl -O https://raw.githubusercontent.com/bonkersGER/Unifi-LanCacheDNS/main/compose.yaml
+   curl -o .env https://raw.githubusercontent.com/bonkersGER/Unifi-LanCacheDNS/main/.env.example
    ```
+
+2. Open `.env` and fill in the address of your gateway, the API key, the IP address of your LanCache and a password for the web UI.
 
 3. Start the container:
 
@@ -49,6 +51,8 @@ The web UI always requires a password. If `UI_PASSWORD` is not set, the containe
 Select the services, then click **Create**, **Update** or **Delete**. You always see a preview before anything is written. **Run test** queries the gateway directly and checks that the LanCache responds.
 
 The web UI starts in the language of your browser. Use **EN** and **DE** at the top to switch; the browser remembers your choice.
+
+To install a newer version later, run `docker compose pull && docker compose up -d` in the same folder.
 
 ## Gateway certificate
 
@@ -128,7 +132,11 @@ Command line options take precedence over environment variables, which take prec
 
 ## Development
 
+Requires Python 3.12 or later.
+
 ```bash
+git clone https://github.com/bonkersGER/Unifi-LanCacheDNS.git
+cd Unifi-LanCacheDNS
 pip install -e ".[dev]"
 pytest
 python tests/fake_udm.py   # simulated gateway to try things out
@@ -136,4 +144,6 @@ python tests/fake_udm.py   # simulated gateway to try things out
 
 GitHub Actions tests every push to `main`, builds the image for amd64 and arm64 and publishes it to ghcr.io. A tag such as `v1.0.0` creates a versioned image.
 
-The bundled copy of the domain list comes from uklans/cache-domains (MIT license, see `src/lancache_dns_sync/snapshot/LICENSE`).
+## License
+
+[MIT](LICENSE). The bundled copy of the domain list comes from [uklans/cache-domains](https://github.com/uklans/cache-domains), also under the [MIT license](src/lancache_dns_sync/snapshot/LICENSE).

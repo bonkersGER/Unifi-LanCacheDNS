@@ -1,6 +1,6 @@
 services:
   lancache-dns-sync:
-    image: ghcr.io/bonkersger/unifi-lancachedns:latest
+    image: ghcr.io/bonkersger/lancache-dns-sync:latest
     container_name: lancache-dns-sync
     restart: unless-stopped
     env_file: .env

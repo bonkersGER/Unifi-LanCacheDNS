@@ -41,8 +41,8 @@ The web UI is password-protected, available in English and German, and follows t
 
    ```bash
    mkdir lancache-dns-sync && cd lancache-dns-sync
-   curl -O https://raw.githubusercontent.com/bonkersGER/Unifi-LanCacheDNS/main/compose.yaml
-   curl -o .env https://raw.githubusercontent.com/bonkersGER/Unifi-LanCacheDNS/main/.env.example
+   curl -O https://raw.githubusercontent.com/bonkersGER/lancache-dns-sync/main/compose.yaml
+   curl -o .env https://raw.githubusercontent.com/bonkersGER/lancache-dns-sync/main/.env.example
    ```
 
 2. Open `.env` and fill in the address and credentials of your DNS server, the IP address of your LanCache and a password for the web UI.
@@ -98,7 +98,7 @@ If your DNS server has a certificate from a public authority that matches its ho
 Confirm the [certificate](#certificate) first. Each command runs once and exits:
 
 ```bash
-IMAGE=ghcr.io/bonkersger/unifi-lancachedns:latest
+IMAGE=ghcr.io/bonkersger/lancache-dns-sync:latest
 docker run --rm --env-file .env -v lancache-dns-sync:/data $IMAGE add --services steam,epicgames
 docker run --rm --env-file .env -v lancache-dns-sync:/data $IMAGE add --all --exclude wsus
 docker run --rm --env-file .env -v lancache-dns-sync:/data $IMAGE update
@@ -174,8 +174,8 @@ The `UNIFI_` variables only apply to UniFi, so a UniFi key is never sent to anot
 Requires Python 3.12 or later.
 
 ```bash
-git clone https://github.com/bonkersGER/Unifi-LanCacheDNS.git
-cd Unifi-LanCacheDNS
+git clone https://github.com/bonkersGER/lancache-dns-sync.git
+cd lancache-dns-sync
 pip install -e ".[dev]"
 pytest
 python tests/fake_udm.py              # simulated gateway to try things out

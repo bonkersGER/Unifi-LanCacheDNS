@@ -1,4 +1,4 @@
-"""Manage LanCache DNS records on a UniFi gateway. Starts the web UI if no command is given."""
+"""Manage LanCache DNS records on UniFi, AdGuard Home or OPNsense. Starts the web UI if no command is given."""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__, probe, sync, tls, verify
-from .config import ConfigError, Settings, SettingsStore, data_dir, is_rfc1918, load_env_file, normalize_ip
+from .config import CONNECTION_FIELDS, ConfigError, Settings, SettingsStore, data_dir, is_rfc1918, load_env_file, normalize_ip
 from .domains import CatalogError, CatalogLoader, Service
 from .i18n import t
-from .unifi import CertificateError, UnifiClient, UnifiError
+from .providers import CertificateError, Provider, ProviderError, connect
 
 OK, FAILED, USAGE, DEVIATION = 0, 1, 2, 3
 
@@ -26,15 +26,24 @@ def _split(values: list[str] | None) -> list[str]:
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--host", dest="unifi_host", help="address of the gateway (UNIFI_HOST)")
-    common.add_argument("--api-key", dest="unifi_api_key", help="API key, better set via UNIFI_API_KEY")
+    common.add_argument("--provider", choices=list(CONNECTION_FIELDS), help="type of the DNS server (DNS_PROVIDER, default: unifi)")
+    common.add_argument("--host", help="address of the DNS server (TARGET_HOST or UNIFI_HOST)")
+    common.add_argument("--user", help="AdGuard Home user or OPNsense API key (TARGET_USER)")
+    common.add_argument(
+        "--secret",
+        "--api-key",
+        help="UniFi API key, AdGuard Home password or OPNsense API secret, better set via TARGET_SECRET or UNIFI_API_KEY",
+    )
+    common.add_argument(
+        "--allow-http", action="store_true", default=None, help="allow http:// for AdGuard Home (TARGET_ALLOW_HTTP)"
+    )
     common.add_argument(
         "--fingerprint",
-        dest="unifi_tls_fingerprint",
+        dest="tls_fingerprint",
         metavar="SHA256",
-        help="confirmed certificate fingerprint of the gateway (UNIFI_TLS_FINGERPRINT)",
+        help="confirmed certificate fingerprint (TARGET_TLS_FINGERPRINT or UNIFI_TLS_FINGERPRINT)",
     )
-    common.add_argument("--site", dest="unifi_site", help="UniFi site (UNIFI_SITE, default: default)")
+    common.add_argument("--site", help="UniFi site (UNIFI_SITE, default: default)")
     common.add_argument("--env-file", type=Path, help="read a file with KEY=VALUE lines")
     common.add_argument("--json", action="store_true", help="print JSON")
     common.add_argument("-v", "--verbose", action="store_true", help="print debug messages")
@@ -58,15 +67,15 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--listen", default=os.environ.get("UI_LISTEN") or "0.0.0.0")
     serve.add_argument("--port", type=int, default=int(os.environ.get("UI_PORT") or 8080))
     commands.add_parser("services", parents=[common], help="list the available services")
-    commands.add_parser("status", parents=[common, target], help="show the state of the records on the gateway")
+    commands.add_parser("status", parents=[common, target], help="show the state of the records on the DNS server")
     add = commands.add_parser("add", parents=[common, target, write], help="create records")
     add.add_argument("--force", action="store_true", help="overwrite existing A records that this tool does not manage")
     commands.add_parser("update", parents=[common, target, write], help="update services that are already set up")
     commands.add_parser("remove", parents=[common, target, write], help="delete records")
-    check = commands.add_parser("verify", parents=[common, target], help="check the DNS answers of the gateway")
+    check = commands.add_parser("verify", parents=[common, target], help="check the answers of the DNS server")
     check.add_argument("--wait", type=int, default=0, metavar="SEC", help="wait up to this long for new records")
-    commands.add_parser("probe", parents=[common], help="use test records to check whether the gateway supports wildcards")
-    pin = commands.add_parser("fingerprint", parents=[common], help="show the certificate fingerprint of the gateway")
+    commands.add_parser("probe", parents=[common], help="use test records to check whether the DNS server supports wildcards")
+    pin = commands.add_parser("fingerprint", parents=[common], help="show the certificate fingerprint of the DNS server")
     pin.add_argument("--save", action="store_true", help="confirm the certificate and save it in the data directory")
     return parser
 
@@ -97,7 +106,17 @@ def _choose(args: argparse.Namespace, engine: sync.Sync) -> list[Service]:
 
 
 def _settings(args: argparse.Namespace) -> Settings:
-    names = ("unifi_host", "unifi_api_key", "unifi_tls_fingerprint", "unifi_site", "lancache_ip", "record_ttl")
+    names = (
+        "provider",
+        "host",
+        "user",
+        "secret",
+        "tls_fingerprint",
+        "allow_http",
+        "site",
+        "lancache_ip",
+        "record_ttl",
+    )
     return SettingsStore(data_dir()).load(**{n: getattr(args, n, None) for n in names})
 
 
@@ -117,43 +136,46 @@ def _services(args: argparse.Namespace) -> int:
 
 def _probe(args: argparse.Namespace) -> int:
     settings = _settings(args)
-    with UnifiClient(settings) as client:
+    with connect(settings) as client:
         return OK if probe.run(client, settings.dns_host, lambda text: print(text, flush=True)) else FAILED
 
 
 def _fingerprint(args: argparse.Namespace) -> int:
     settings = _settings(args)
-    settings.require("unifi_host")
+    settings.require("host")
     store = SettingsStore(data_dir())
-    if args.save and "unifi_tls_fingerprint" in store.from_env():
-        raise ConfigError(t("The fingerprint is set by UNIFI_TLS_FINGERPRINT and can only be changed there"))
-    seen = tls.read_fingerprint(settings.unifi_host)
+    if args.save and "tls_fingerprint" in store.from_env(settings.provider):
+        raise ConfigError(
+            t("The fingerprint is set by {name} and can only be changed there", name=settings.env_name("tls_fingerprint"))
+        )
+    if args.save and settings.provider != store.provider():
+        raise ConfigError("--save only works for the configured DNS server, please set DNS_PROVIDER instead of --provider")
+    seen = tls.read_fingerprint(settings.host)
     if args.save:
-        store.save({"unifi_tls_fingerprint": seen})
-    expected = seen if args.save else settings.unifi_tls_fingerprint
+        store.save({"provider": settings.provider, "tls_fingerprint": seen})
+    expected = seen if args.save else settings.tls_fingerprint
     state = "confirmed" if seen == expected else "different from the confirmed one" if expected else "not confirmed"
     if args.json:
-        _print_json({"host": settings.unifi_host, "fingerprint": seen, "confirmed": seen == expected})
+        _print_json({"host": settings.host, "fingerprint": seen, "confirmed": seen == expected})
     else:
-        print(f"Certificate of {settings.unifi_host}: {state}")
-        print(f"UNIFI_TLS_FINGERPRINT={seen}")
+        print(f"Certificate of {settings.host}: {state}")
+        print(f"{settings.env_name('tls_fingerprint')}={seen}")
     return DEVIATION if expected and seen != expected else OK
 
 
 def _target(args: argparse.Namespace) -> int:
     settings = _settings(args)
-    settings.require("unifi_host", "unifi_api_key", "lancache_ip")
+    settings.require(*settings.connection_fields, "lancache_ip")
     _wanted(args)  # Parameterfehler melden, bevor etwas geladen wird
     if not is_rfc1918(settings.lancache_ip):
         print("Warning: Steam, EA and Riot only use the cache if it has a private IP.", file=sys.stderr)
     catalog = CatalogLoader(data_dir()).load()
-    state = sync.State(data_dir())
-    with UnifiClient(settings) as client:
+    with connect(settings) as client:
         client.check()
-        engine = sync.Sync(
+        engine = sync.prepare(
+            client,
             catalog,
-            client.records(),
-            state,
+            data_dir(),
             settings.lancache_ip,
             settings.record_ttl,
             [normalize_ip(ip, "Previous IP") for ip in _split(args.previous_ip)],
@@ -164,7 +186,7 @@ def _target(args: argparse.Namespace) -> int:
             return _status(args, engine, services)
         if args.command == "verify":
             return _verify(args, settings, engine, services)
-        return _write(args, settings, client, state, engine, services)
+        return _write(args, settings, client, engine, services)
 
 
 def _status(args: argparse.Namespace, engine: sync.Sync, services: list[Service]) -> int:
@@ -191,8 +213,7 @@ def _status(args: argparse.Namespace, engine: sync.Sync, services: list[Service]
 def _write(
     args: argparse.Namespace,
     settings: Settings,
-    client: UnifiClient,
-    state: sync.State,
+    client: Provider,
     engine: sync.Sync,
     services: list[Service],
 ) -> int:
@@ -211,7 +232,7 @@ def _write(
         for action in plan.actions:
             progress(action, None)
     else:
-        result = sync.apply(plan, client, state, settings.lancache_ip, settings.record_ttl, progress)
+        result = sync.apply(plan, client, engine.state, settings.lancache_ip, settings.record_ttl, progress)
 
     if args.json:
         _print_json(
@@ -221,6 +242,7 @@ def _write(
                 "done": len(result.done),
                 "failed": [{**asdict(a), "error": e} for a, e in result.failed],
                 "skipped": result.skipped,
+                "commit_error": result.commit_error,
                 "conflicts": [asdict(c) for c in plan.conflicts],
             }
         )
@@ -229,11 +251,16 @@ def _write(
             print(f"Conflict {c.domain}: existing {c.type} {c.value} stays unchanged", file=sys.stderr)
         if args.dry_run:
             print(f"Dry run: {len(plan.actions)} changes, nothing written")
-        elif not plan.actions:
-            print("Nothing to do")
-        else:
+        elif plan.actions:
             print(f"Done: {len(result.done)} changed, {len(result.failed)} failed, {result.skipped} not attempted")
-    if result.failed:
+        elif plan.pending and not result.commit_error:
+            print("Activated the changes of an earlier run")
+        elif not plan.pending:
+            print("Nothing to do")
+        if result.commit_error:
+            print(f"Error: The records are saved but not active yet: {result.commit_error}", file=sys.stderr)
+            print("Run the command again to activate them.", file=sys.stderr)
+    if result.failed or result.commit_error:
         return FAILED
     return DEVIATION if plan.conflicts else OK
 
@@ -288,10 +315,10 @@ def main(argv: list[str] | None = None) -> int:
         return USAGE
     except CertificateError as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        print("The API key was not sent. If this is your gateway, set this and run the command again:", file=sys.stderr)
-        print(f"UNIFI_TLS_FINGERPRINT={exc.seen}", file=sys.stderr)
+        print("Your credentials were not sent. If this is your DNS server, set this and run the command again:", file=sys.stderr)
+        print(f"{exc.variable}={exc.seen}", file=sys.stderr)
         return FAILED
-    except (UnifiError, OSError) as exc:
+    except (ProviderError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return FAILED
     except KeyboardInterrupt:

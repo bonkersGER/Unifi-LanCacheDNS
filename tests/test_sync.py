@@ -9,14 +9,15 @@ from fake_udm import API_KEY
 from lancache_dns_sync import sync
 from lancache_dns_sync.config import Settings
 from lancache_dns_sync.domains import Service
-from lancache_dns_sync.unifi import UnifiClient, UnifiError
+from lancache_dns_sync.providers import ProviderError
+from lancache_dns_sync.providers.unifi import UnifiClient
 
 STEAM = "lancache.steamcontent.com"
 
 
 def connect(udm, key=API_KEY, **kwargs):
     return UnifiClient(
-        Settings(unifi_host=udm.url, unifi_api_key=key, unifi_tls_fingerprint=udm.fingerprint, **kwargs)
+        Settings(host=udm.url, secret=key, tls_fingerprint=udm.fingerprint, **kwargs)
     )
 
 
@@ -215,7 +216,7 @@ def test_reads_all_pages(udm, client):
 def test_incomplete_list_is_an_error(udm, client):
     udm.seed(STEAM, IP)
     udm.truncate = True
-    with pytest.raises(UnifiError, match="incomplete list"):
+    with pytest.raises(ProviderError, match="incomplete list"):
         client.records()
 
 
@@ -224,7 +225,7 @@ def test_retries_reads_but_not_writes(udm, client):
     assert client.version() == "11.1.61"
     client.records()
     udm.queue = [500]
-    with pytest.raises(UnifiError):
+    with pytest.raises(ProviderError):
         client.create(STEAM, IP, 60)
     assert udm.records == {}
     udm.queue = [429]  # abgelehnt, also sicher nicht ausgeführt
@@ -234,11 +235,11 @@ def test_retries_reads_but_not_writes(udm, client):
 
 def test_wrong_key_old_version_and_unknown_site(udm, client):
     with connect(udm, "falsch") as bad:
-        with pytest.raises(UnifiError, match="API key"):
+        with pytest.raises(ProviderError, match="API key"):
             bad.check()
-    with connect(udm, unifi_site="keller") as bad:
-        with pytest.raises(UnifiError, match="keller.*default"):
+    with connect(udm, site="keller") as bad:
+        with pytest.raises(ProviderError, match="keller.*default"):
             bad.check()
     udm.version = "9.5.21"
-    with pytest.raises(UnifiError, match="too old"):
+    with pytest.raises(ProviderError, match="too old"):
         client.check()

@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 from lancache_dns_sync.cli import DEVIATION, FAILED, OK, USAGE, main
 from lancache_dns_sync.config import Settings
 from lancache_dns_sync.tls import parse_fingerprint, read_fingerprint
-from lancache_dns_sync.unifi import CertificateError, UnifiClient, UnifiError
+from lancache_dns_sync.providers import CertificateError, ProviderError
+from lancache_dns_sync.providers.unifi import UnifiClient
 from lancache_dns_sync.web.app import create_app
 
 STEAM = "lancache.steamcontent.com"
@@ -17,7 +18,7 @@ OTHER = ":".join(["AB"] * 32)
 
 def connect(udm, fingerprint, **kwargs):
     return UnifiClient(
-        Settings(unifi_host=udm.url, unifi_api_key=API_KEY, unifi_tls_fingerprint=fingerprint, **kwargs)
+        Settings(host=udm.url, secret=API_KEY, tls_fingerprint=fingerprint, **kwargs)
     )
 
 
@@ -52,7 +53,7 @@ def test_change_between_two_connections_is_noticed(udm):
 
 
 def test_public_ca_mode_rejects_self_signed(udm):
-    with connect(udm, udm.fingerprint, unifi_verify_tls=True) as client, pytest.raises(UnifiError, match="not reachable"):
+    with connect(udm, udm.fingerprint, verify_tls=True) as client, pytest.raises(ProviderError, match="not reachable"):
         client.version()
     assert udm.requests == 0
 
@@ -112,18 +113,18 @@ def web():
 
 
 def save(web, udm, **changes):
-    body = {"unifi_host": udm.url, "unifi_api_key": API_KEY, "unifi_site": "default", "lancache_ip": IP, "record_ttl": 60}
+    body = {"host": udm.url, "secret": API_KEY, "site": "default", "lancache_ip": IP, "record_ttl": 60}
     return web.put("/api/settings", json={**body, **changes})
 
 
 def test_web_confirms_first_and_changed_certificate(udm, web):
     save(web, udm)
     shown = web.get("/api/overview").json()["certificate"]
-    assert shown == {"host": udm.url, "fingerprint": udm.fingerprint, "expected": "", "from_env": False}
+    assert shown == {"host": udm.url, "fingerprint": udm.fingerprint, "expected": "", "from_env": False, "variable": "UNIFI_TLS_FINGERPRINT"}
     assert udm.requests == 0
     assert web.post("/api/certificate", json={"fingerprint": shown["fingerprint"]}).status_code == 200
     data = web.get("/api/overview").json()
-    assert data["udm"]["version"] == "11.1.61" and data["certificate"] is None
+    assert data["server"]["version"] == "11.1.61" and data["certificate"] is None
 
     old, sent = udm.fingerprint, udm.requests
     udm.renew_certificate()
@@ -140,17 +141,17 @@ def test_web_saves_only_the_certificate_that_was_shown(udm, web):
     shown = web.get("/api/overview").json()["certificate"]["fingerprint"]
     udm.renew_certificate()
     assert web.post("/api/certificate", json={"fingerprint": shown}).status_code == 409
-    assert web.get("/api/settings").json()["values"]["unifi_tls_fingerprint"] == ""
+    assert web.get("/api/settings").json()["values"]["tls_fingerprint"] == ""
 
 
 def test_new_address_needs_a_new_confirmation(udm, web):
     save(web, udm)
     web.post("/api/certificate", json={"fingerprint": udm.fingerprint})
-    save(web, udm, lancache_ip="10.0.0.9", unifi_api_key="")
-    assert web.get("/api/settings").json()["values"]["unifi_tls_fingerprint"] == udm.fingerprint
-    save(web, udm, unifi_host=udm.url.replace("127.0.0.1", "localhost"))
-    assert web.get("/api/settings").json()["values"]["unifi_tls_fingerprint"] == ""
-    assert save(web, udm, unifi_host="http://192.168.1.1").status_code == 422
+    save(web, udm, lancache_ip="10.0.0.9", secret="")
+    assert web.get("/api/settings").json()["values"]["tls_fingerprint"] == udm.fingerprint
+    save(web, udm, host=udm.url.replace("127.0.0.1", "localhost"))
+    assert web.get("/api/settings").json()["values"]["tls_fingerprint"] == ""
+    assert save(web, udm, host="http://192.168.1.1").status_code == 422
 
 
 def test_web_respects_fingerprint_from_environment(env, web):

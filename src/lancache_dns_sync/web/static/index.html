@@ -40,8 +40,8 @@
 
     <section class="route" data-t-label="connection">
       <div class="node">
-        <span class="led" id="udm-led"></span>
-        <div><strong data-t="gateway"></strong><small id="udm-info"></small></div>
+        <span class="led" id="server-led"></span>
+        <div><strong id="server-title"></strong><small id="server-info"></small></div>
       </div>
       <span class="cable" aria-hidden="true"></span>
       <div class="node">
@@ -82,19 +82,26 @@
   <dialog id="settings" aria-labelledby="settings-title">
     <form id="settings-form">
       <h2 id="settings-title" data-t="settings"></h2>
-      <label for="unifi_host" data-t="settings.host"></label>
-      <input id="unifi_host" name="unifi_host" placeholder="192.168.1.1" required>
-      <label for="unifi_api_key" data-t="settings.key"></label>
-      <input id="unifi_api_key" name="unifi_api_key" type="password" autocomplete="off" aria-describedby="key-hint">
+      <label for="provider" data-t="settings.provider"></label>
+      <select id="provider" name="provider"></select>
+      <label for="host" data-t="settings.host"></label>
+      <input id="host" name="host" required>
+      <label class="check" id="allow_http-row"><input id="allow_http" name="allow_http" type="checkbox"><span data-t="settings.allow_http"></span></label>
+      <div id="user-row">
+        <label for="user" id="user-label"></label>
+        <input id="user" name="user" autocomplete="off">
+      </div>
+      <label for="secret" id="secret-label"></label>
+      <input id="secret" name="secret" type="password" autocomplete="off" aria-describedby="key-hint">
       <small id="key-hint"></small>
       <label for="lancache_ip" data-t="settings.cache_ip"></label>
       <input id="lancache_ip" name="lancache_ip" placeholder="10.0.0.3" inputmode="decimal" required>
       <div class="pair">
-        <div>
-          <label for="unifi_site" data-t="settings.site"></label>
-          <input id="unifi_site" name="unifi_site" required>
+        <div id="site-row">
+          <label for="site" data-t="settings.site"></label>
+          <input id="site" name="site">
         </div>
-        <div>
+        <div id="record_ttl-row">
           <label for="record_ttl" data-t="settings.ttl"></label>
           <input id="record_ttl" name="record_ttl" type="number" min="1" max="86400" required>
         </div>

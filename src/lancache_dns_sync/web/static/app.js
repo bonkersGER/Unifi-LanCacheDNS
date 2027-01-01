@@ -83,7 +83,7 @@ async function load(refresh = false) {
   try {
     overview = await api(`overview${refresh ? "?refresh=true" : ""}`);
     services = overview.services;
-    connected = Boolean(overview.udm) && !overview.error;
+    connected = Boolean(overview.server) && !overview.error;
     banner(overview.error, overview.certificate);
     render();
     if (overview.certificate && !document.querySelector("dialog[open]")) askCertificate(overview.certificate);
@@ -127,12 +127,18 @@ function port(service) {
 
 function renderRoute() {
   document.querySelector(".route").classList.toggle("up", connected);
-  $("udm-led").className = `led ${!overview ? "" : connected ? "active" : "bad"}`;
-  $("udm-info").textContent = !overview
-    ? tr("gateway.connecting")
-    : overview.udm
-      ? tr("gateway.info", overview.udm)
-      : tr("gateway.offline");
+  const server = overview?.server;
+  $("server-led").className = `led ${!overview ? "" : connected ? "active" : "bad"}`;
+  $("server-title").textContent = server?.title ?? providerInfo(settings?.values.provider)?.title ?? tr("server");
+  const details = [
+    server?.version ? tr("server.version", server) : "",
+    server?.site ? tr("server.site", server) : "",
+  ].filter(Boolean);
+  $("server-info").textContent = !overview
+    ? tr("server.connecting")
+    : server
+      ? details.join(", ") || tr("server.connected")
+      : tr("server.offline");
   const ip = settings?.values.lancache_ip;
   $("cache-info").textContent = !ip
     ? tr("cache.no_ip")
@@ -182,23 +188,50 @@ $("select-none").addEventListener("click", () => {
 
 // --- Einstellungen -----------------------------------------------------
 
-const FIELDS = ["unifi_host", "unifi_api_key", "unifi_site", "lancache_ip", "record_ttl"];
+const FIELDS = ["provider", "host", "user", "secret", "site", "lancache_ip", "record_ttl"];
+const PLACEHOLDERS = { unifi: "192.168.1.1", adguard: "http://192.168.1.2:3000", opnsense: "192.168.1.1" };
+
+function providerInfo(name) {
+  return settings?.providers.find((p) => p.name === name);
+}
 
 function useSettings(data) {
   settings = data;
-  for (const name of FIELDS) {
-    $(name).value = settings.values[name];
-    $(name).disabled = settings.from_env.includes(name);
-  }
-  $("unifi_api_key").required = !settings.api_key_set;
-  $("env-hint").hidden = !settings.from_env.some((n) => FIELDS.includes(n));
-  renderKeyHint();
+  $("provider").replaceChildren(...settings.providers.map((p) => new Option(p.title, p.name)));
+  for (const name of FIELDS) $(name).value = settings.values[name];
+  $("allow_http").checked = settings.values.allow_http;
+  renderProvider();
   renderRoute();
 }
 
-function renderKeyHint() {
-  $("key-hint").textContent = tr(settings?.api_key_set ? "settings.key.saved" : "settings.key.create");
+/** Zeigt nur die Felder, die der gewählte DNS-Server braucht. */
+function renderProvider() {
+  if (!settings) return;
+  const info = providerInfo($("provider").value);
+  const saved = info.name === settings.values.provider && settings.secret_set;
+  const unifi = info.name === "unifi";
+  for (const name of [...FIELDS, "allow_http"]) $(name).disabled = info.from_env.includes(name);
+  $("env-hint").hidden = ![...FIELDS, "allow_http"].some((n) => info.from_env.includes(n));
+  $("host").placeholder = PLACEHOLDERS[info.name];
+  $("allow_http-row").hidden = !info.http;
+  $("user-row").hidden = unifi;
+  $("user").required = !unifi;
+  $("user-label").textContent = unifi ? "" : tr(`user.${info.name}`);
+  $("secret-label").textContent = tr(`secret.${info.name}`);
+  $("secret").required = !saved;
+  $("key-hint").textContent = saved ? tr("settings.key.saved") : tr(`hint.${info.name}`);
+  $("site-row").hidden = !unifi;
+  $("record_ttl-row").hidden = !info.has_ttl;
 }
+
+$("provider").addEventListener("change", () => {
+  // Adresse und Zugangsdaten gehören immer zu genau einem DNS-Server.
+  const same = $("provider").value === settings.values.provider;
+  for (const name of ["host", "user"]) $(name).value = same ? settings.values[name] : "";
+  $("secret").value = "";
+  $("allow_http").checked = same && settings.values.allow_http;
+  renderProvider();
+});
 
 $("open-settings").addEventListener("click", async () => {
   $("settings-error").textContent = "";
@@ -214,6 +247,7 @@ $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const body = Object.fromEntries(FIELDS.map((name) => [name, $(name).value.trim()]));
   body.record_ttl = Number(body.record_ttl);
+  body.allow_http = $("allow_http").checked;
   try {
     useSettings(await api("settings", { method: "PUT", body }));
     $("cache-led").className = "led";
@@ -226,9 +260,9 @@ $("settings-form").addEventListener("submit", async (event) => {
 
 // --- Zertifikat ---------------------------------------------------------
 
-/** Zeigt den Fingerabdruck der UDM und speichert ihn erst nach Bestätigung. */
+/** Zeigt den Fingerabdruck des DNS-Servers und speichert ihn erst nach Bestätigung. */
 function askCertificate(certificate, problem = "") {
-  const { host, fingerprint, expected, from_env: fromEnv } = certificate;
+  const { host, fingerprint, expected, from_env: fromEnv, variable } = certificate;
   const title = tr(expected ? "cert.changed.title" : "cert.new.title");
   const body = [
     paragraph(tr(expected ? "cert.changed.text" : "cert.new.text", { host }), expected ? "error" : ""),
@@ -236,7 +270,7 @@ function askCertificate(certificate, problem = "") {
     fingerprintBox(fingerprint),
     expected ? heading(tr("cert.expected")) : null,
     expected ? fingerprintBox(expected) : null,
-    paragraph(tr(fromEnv ? "cert.env" : "cert.help", { host })),
+    paragraph(tr(fromEnv ? "cert.env" : "cert.help", { host, variable })),
     problem ? paragraph(problem, "error") : null,
   ];
   if (fromEnv) {
@@ -251,7 +285,7 @@ function askCertificate(certificate, problem = "") {
         await api("certificate", { method: "POST", body: { fingerprint } });
         $("work").close();
       } catch (error) {
-        await load(); // vielleicht zeigt die UDM inzwischen wieder ein anderes
+        await load(); // vielleicht zeigt der DNS-Server inzwischen wieder ein anderes
         if (!$("app").hidden) askCertificate(overview.certificate ?? certificate, error.message);
         return;
       }
@@ -318,19 +352,21 @@ async function preview(action, force = false) {
     body.push(paragraph(tr("plan.conflicts.hint")));
     body.push(list(plan.conflicts.map((c) => `${c.domain}  ${c.value}`)));
   }
-  if (action === "add" && (force || plan.conflicts.some((c) => c.type === "A_RECORD"))) {
+  if (action === "add" && (force || plan.conflicts.some((c) => c.type === "A"))) {
     const box = el("input", { type: "checkbox", checked: force });
     box.addEventListener("change", () => preview(action, box.checked));
     body.push(el("label", { className: "check" }, box, tr("plan.force")));
   }
-  if (!plan.actions.length) {
+  if (!plan.actions.length && !plan.pending) {
     body.push(paragraph(tr(plan.conflicts.length ? "plan.nothing_else" : "plan.nothing")));
     work(title, body, [closeButton()]);
     return;
   }
-  body.push(paragraph(tr("plan.outage")));
+  if (plan.pending) body.push(paragraph(tr("plan.pending")));
+  const { effect } = overview.server;
+  if (effect !== "none") body.push(paragraph(tr(`effect.${effect}`)));
   const confirm = button(
-    tr(`confirm.${action}`, records(plan.actions.length)),
+    plan.actions.length ? tr(`confirm.${action}`, records(plan.actions.length)) : tr("plan.activate"),
     () => execute(title, { ...target, digest: plan.digest }),
     action === "remove" ? "primary danger" : "primary",
   );
@@ -374,7 +410,7 @@ async function follow(title, job) {
       job.failed.length ? paragraph(tr("job.failed", records(job.failed.length)), "error") : null,
       job.failed.length ? list(job.failed.map((f) => `${f.domain}  ${f.error}`)) : null,
       job.skipped ? paragraph(tr("job.skipped", records(job.skipped))) : null,
-      problems ? null : paragraph(tr("job.wait")),
+      problems || overview.server?.effect !== "restarts" ? null : paragraph(tr("job.wait")),
     ],
     [closeButton()],
   );
@@ -402,7 +438,7 @@ $("verify").addEventListener("click", async () => {
         failed.length
           ? list(failed.map((f) => `${f.domain}  ${f.error || f.answers.join(", ") || tr("test.no_answer")}`))
           : null,
-        failed.length ? paragraph(tr("test.wait")) : null,
+        failed.length && overview.server?.effect === "restarts" ? paragraph(tr("test.wait")) : null,
         ipv6.length ? paragraph(tr("test.ipv6", { domains: count("domains", ipv6.length) }), "error") : null,
       ],
       [closeButton()],
@@ -420,7 +456,7 @@ async function start() {
   $("app").hidden = false;
   useSettings(data);
   renderActions();
-  if (!settings.api_key_set || !settings.values.unifi_host || !settings.values.lancache_ip) {
+  if (!settings.complete) {
     $("settings").showModal();
   }
   await load();
@@ -428,7 +464,7 @@ async function start() {
 
 async function languageChanged() {
   $("login-error").textContent = "";
-  renderKeyHint();
+  renderProvider();
   if ($("app").hidden) return;
   render();
   await load(); // Fehlermeldungen kommen vom Server in der neuen Sprache

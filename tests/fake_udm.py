@@ -65,23 +65,25 @@ def self_signed(context: ssl.SSLContext, expired: bool = False) -> str:
 
 
 class FakeUdm:
-    def __init__(self, port: int = 0, dns_port: int = 0):
+    def __init__(self, port: int = 0, dns_port: int = 0, tls: bool = True):
         self.records: dict[str, dict] = {}
         self.version = "11.1.61"
         self.writes: list[tuple[str, str]] = []
         self.fail: dict[str, tuple[int, str]] = {}  # Domain -> (Status, Meldung)
         self.queue: list[int] = []  # Statuscodes für die nächsten Anfragen
         self.truncate = False
+        self.udp_limit: int | None = None  # so viele DNS-Anfragen beantwortet der Server noch per UDP
         self.requests = 0  # angekommene API-Anfragen, egal ob erfolgreich
         self.lock = threading.Lock()
         self.http = QuietServer(("127.0.0.1", port), self._handler())
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.fingerprint = self_signed(self.tls)
-        self.http.socket = self.tls.wrap_socket(self.http.socket, server_side=True, do_handshake_on_connect=False)
+        if tls:
+            self.http.socket = self.tls.wrap_socket(self.http.socket, server_side=True, do_handshake_on_connect=False)
         self.cache = QuietServer(("127.0.0.1", 0), self._handler())  # LanCache, wie im Original ohne TLS
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.bind(("127.0.0.1", dns_port))
-        self.url = f"https://127.0.0.1:{self.http.server_port}"
+        self.url = f"{'https' if tls else 'http'}://127.0.0.1:{self.http.server_port}"
         self.cache_address = f"127.0.0.1:{self.cache.server_port}"
         self.dns_port = self.udp.getsockname()[1]
         for server in (self.http, self.cache):
@@ -179,7 +181,8 @@ class FakeUdm:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length)) if length else None
                 with udm.lock:
-                    status, data = udm.handle(self.command, self.path, self.headers.get("X-API-KEY"), body)
+                    key = self.headers.get("X-API-KEY") or self.headers.get("Authorization")
+                    status, data = udm.handle(self.command, self.path, key, body)
                 payload = b"" if status == 204 else json.dumps(data).encode()
                 self.send_response(status)
                 if status == 204:
@@ -207,22 +210,32 @@ class FakeUdm:
                 continue
             except OSError:
                 return
-            query = dns.message.from_wire(data)
-            question = query.question[0]
-            name = question.name.to_text(omit_final_dot=True).lower()
-            response = dns.message.make_response(query)
-            response.flags |= dns.flags.RA
-            with self.lock:
-                hits = [
-                    r["ipv4Address"]
-                    for r in self.records.values()
-                    if r["type"] == "A_RECORD" and r["enabled"] and self._covers(r["domain"], name)
-                ]
-            if hits and question.rdtype == 1:
-                response.answer.append(dns.rrset.from_text(question.name, 60, "IN", "A", *hits))
-            elif not hits:
-                response.set_rcode(dns.rcode.NXDOMAIN)
-            self.udp.sendto(response.to_wire(), peer)
+            if self.udp_limit is not None:
+                if self.udp_limit <= 0:
+                    continue
+                self.udp_limit -= 1
+            self.udp.sendto(self.dns_answer(data), peer)
+
+    def dns_answer(self, data: bytes) -> bytes:
+        query = dns.message.from_wire(data)
+        question = query.question[0]
+        name = question.name.to_text(omit_final_dot=True).lower()
+        response = dns.message.make_response(query)
+        response.flags |= dns.flags.RA
+        with self.lock:
+            hits = self.answers(name)
+        if hits and question.rdtype == 1:
+            response.answer.append(dns.rrset.from_text(question.name, 60, "IN", "A", *hits))
+        elif not hits:
+            response.set_rcode(dns.rcode.NXDOMAIN)
+        return response.to_wire()
+
+    def answers(self, name: str) -> list[str]:
+        return [
+            r["ipv4Address"]
+            for r in self.records.values()
+            if r["type"] == "A_RECORD" and r["enabled"] and self._covers(r["domain"], name)
+        ]
 
     @staticmethod
     def _covers(domain: str, name: str) -> bool:

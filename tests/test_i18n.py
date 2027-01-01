@@ -110,6 +110,6 @@ def test_job_errors_follow_the_language(env):
         web.post("/api/apply", json={**target, "digest": digest})
         while web.get("/api/job").json()["running"]:
             pass
-        assert web.get("/api/job").json()["failed"][0]["error"] == "Gateway reports: nope"
-        assert web.get("/api/job", headers={"X-Lang": "de"}).json()["failed"][0]["error"] == "UDM meldet: nope"
+        assert web.get("/api/job").json()["failed"][0]["error"] == "DNS server reports: nope"
+        assert web.get("/api/job", headers={"X-Lang": "de"}).json()["failed"][0]["error"] == "DNS-Server meldet: nope"
     assert IP not in env.a_records().values()

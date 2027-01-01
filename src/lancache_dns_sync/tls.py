@@ -1,6 +1,6 @@
 """Zertifikatsprüfung per Fingerabdruck, wie bei bekannten SSH-Servern.
 
-UniFi-Gateways haben meist ein selbst signiertes Zertifikat. Statt darauf zu vertrauen,
+Gateways und DNS-Server haben im Heimnetz meist ein selbst signiertes Zertifikat. Statt darauf zu vertrauen,
 dass schon das richtige Gerät antwortet, wird genau ein bestätigtes Zertifikat akzeptiert.
 """
 
@@ -67,6 +67,8 @@ class PinnedContext(ssl.SSLContext):
 def read_fingerprint(url: str, timeout: float = 6) -> str:
     """Liest das aktuelle Zertifikat, ohne sonst etwas zu senden."""
     parts = urlsplit(url)
+    if parts.scheme != "https":
+        raise OSError("the address does not use HTTPS")
     context = PinnedContext.create("")
     with socket.create_connection((parts.hostname, parts.port or 443), timeout) as raw:
         try:

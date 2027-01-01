@@ -94,15 +94,15 @@ def test_force_never_applies_to_remove(env, web):
 
 
 def test_settings_keep_the_key_secret(udm, web):
-    body = {"unifi_host": udm.url, "unifi_api_key": API_KEY, "unifi_site": "default", "lancache_ip": IP, "record_ttl": 60}
+    body = {"host": udm.url, "secret": API_KEY, "site": "default", "lancache_ip": IP, "record_ttl": 60}
     response = web.put("/api/settings", json=body)
-    assert response.status_code == 200 and response.json()["api_key_set"]
+    assert response.status_code == 200 and response.json()["secret_set"]
     assert web.post("/api/certificate", json={"fingerprint": udm.fingerprint}).status_code == 200
     assert API_KEY not in response.text and API_KEY not in web.get("/api/settings").text
-    assert web.get("/api/overview").json()["udm"]["version"] == "11.1.61"
+    assert web.get("/api/overview").json()["server"]["version"] == "11.1.61"
     # ohne Key darf sich die Adresse nicht ändern, alles andere schon
-    assert web.put("/api/settings", json={**body, "unifi_api_key": "", "unifi_host": "10.6.6.6"}).status_code == 422
-    assert web.put("/api/settings", json={**body, "unifi_api_key": "", "lancache_ip": "10.0.0.8"}).status_code == 200
+    assert web.put("/api/settings", json={**body, "secret": "", "host": "10.6.6.6"}).status_code == 422
+    assert web.put("/api/settings", json={**body, "secret": "", "lancache_ip": "10.0.0.8"}).status_code == 200
     assert web.put("/api/settings", json={**body, "lancache_ip": "quatsch"}).status_code == 422
 
 

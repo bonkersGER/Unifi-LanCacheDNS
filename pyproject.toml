@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lancache-dns-sync"
 version = "0.1.0"
-description = "Syncs LanCache DNS records to UniFi gateways via the official UniFi API"
+description = "Syncs LanCache DNS records to UniFi gateways, AdGuard Home and OPNsense"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

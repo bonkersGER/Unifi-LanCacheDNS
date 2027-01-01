@@ -17,10 +17,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import __version__, sync, tls, verify
-from ..config import ConfigError, Settings, SettingsStore, data_dir, is_rfc1918, normalize_host
+from ..config import HTTP_ALLOWED, ConfigError, Settings, SettingsStore, data_dir, is_rfc1918
 from ..domains import CatalogError, CatalogLoader
 from ..i18n import localize, t
-from ..unifi import CertificateError, UnifiClient, UnifiError
+from ..providers import PROVIDERS, CertificateError, Provider, ProviderError, connect
 from .auth import COOKIE, SESSION_SECONDS, Auth
 
 log = logging.getLogger(__name__)
@@ -49,9 +49,12 @@ class Login(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    unifi_host: str = Field(max_length=300)
-    unifi_api_key: str = Field(default="", max_length=500)  # leer = unverändert
-    unifi_site: str = Field(default="default", max_length=200)
+    provider: Literal["unifi", "adguard", "opnsense"] = "unifi"
+    host: str = Field(max_length=300)
+    user: str = Field(default="", max_length=300)
+    secret: str = Field(default="", max_length=500)  # leer = unverändert
+    site: str = Field(default="default", max_length=200)
+    allow_http: bool = False
     lancache_ip: str = Field(max_length=50)
     record_ttl: int = 60
 
@@ -118,19 +121,21 @@ def create_app(password: str) -> FastAPI:
     def bad_input(request: Request, exc: Exception) -> JSONResponse:
         return problem(request, exc.args[0], 422)
 
-    @app.exception_handler(UnifiError)
-    def udm_error(request: Request, exc: Exception) -> JSONResponse:
+    @app.exception_handler(ProviderError)
+    def server_error(request: Request, exc: Exception) -> JSONResponse:
         response = {"detail": localize(exc.args[0], language(request))}
         if isinstance(exc, CertificateError):
             response["certificate"] = certificate(exc)
         return JSONResponse(response, 502)
 
     def certificate(exc: CertificateError) -> dict:
+        settings = store.load()
         return {
-            "host": store.load().unifi_host,
+            "host": settings.host,
             "fingerprint": exc.seen,
             "expected": exc.expected,
-            "from_env": "unifi_tls_fingerprint" in store.from_env(),
+            "from_env": "tls_fingerprint" in store.from_env(),
+            "variable": settings.env_name("tls_fingerprint"),
         }
 
     @app.exception_handler(HTTPException)
@@ -143,22 +148,17 @@ def create_app(password: str) -> FastAPI:
 
     signed_in = [Depends(session)]
 
-    def engine(client: UnifiClient, settings: Settings, force: bool = False) -> sync.Sync:
-        return sync.Sync(
-            loader.load(),
-            client.records(),
-            sync.State(data_dir()),
-            settings.lancache_ip,
-            settings.record_ttl,
-            force=force,
+    def engine(client: Provider, settings: Settings, force: bool = False) -> sync.Sync:
+        return sync.prepare(
+            client, loader.load(), data_dir(), settings.lancache_ip, settings.record_ttl, force=force
         )
 
     def configured() -> Settings:
         settings = store.load()
-        settings.require("unifi_host", "unifi_api_key", "lancache_ip")
+        settings.require(*settings.connection_fields, "lancache_ip")
         return settings
 
-    def make_plan(client: UnifiClient, settings: Settings, target: Target) -> tuple[sync.Sync, sync.Plan]:
+    def make_plan(client: Provider, settings: Settings, target: Target) -> tuple[sync.Sync, sync.Plan]:
         # Übernehmen fremder Einträge gibt es nur beim Einrichten, nie beim Löschen.
         current = engine(client, settings, target.force and target.action == "add")
         return current, current.plan(target.action, current.catalog.select(target.services))
@@ -188,11 +188,21 @@ def create_app(password: str) -> FastAPI:
     def get_settings() -> dict:
         settings = store.load()
         view = asdict(settings)
-        view["unifi_api_key"] = ""  # der Key verlässt den Server nie
+        view["secret"] = ""  # Key und Passwort verlassen den Server nie
         return {
             "values": view,
-            "api_key_set": bool(settings.unifi_api_key),
-            "from_env": sorted(store.from_env()),
+            "secret_set": bool(settings.secret),
+            "complete": all(getattr(settings, n) for n in (*settings.connection_fields, "lancache_ip")),
+            "providers": [
+                {
+                    "name": p.name,
+                    "title": p.title,
+                    "has_ttl": p.has_ttl,
+                    "http": p.name in HTTP_ALLOWED,
+                    "from_env": sorted(store.from_env(p.name)),
+                }
+                for p in PROVIDERS.values()
+            ],
             "ip_is_private": not settings.lancache_ip or is_rfc1918(settings.lancache_ip),
         }
 
@@ -202,13 +212,15 @@ def create_app(password: str) -> FastAPI:
             raise HTTPException(409, t("Another operation is still running"))
         changes = body.model_dump()
         current = store.load()
-        if not body.unifi_api_key.strip():
-            del changes["unifi_api_key"]
-            # Sonst ließe sich der gespeicherte Key an eine fremde Adresse schicken.
-            if current.unifi_api_key and current.unifi_host and normalize_host(body.unifi_host) != current.unifi_host:
-                raise HTTPException(422, t("New gateway address: please enter the API key again"))
-        if normalize_host(body.unifi_host) != current.unifi_host:
-            changes["unifi_tls_fingerprint"] = ""  # gehört zur alten Adresse
+        new = store.preview(changes)
+        moved = (new.provider, new.host) != (current.provider, current.host)
+        if not body.secret.strip():
+            del changes["secret"]
+            # Sonst ließen sich die gespeicherten Zugangsdaten an eine fremde Adresse schicken.
+            if moved and current.secret and current.host:
+                raise HTTPException(422, t("New address: please enter the API key or password again"))
+        if moved:
+            changes["tls_fingerprint"] = ""  # gehört zur alten Adresse
         store.save(changes)
         return get_settings()
 
@@ -216,19 +228,23 @@ def create_app(password: str) -> FastAPI:
     def confirm_certificate(body: Confirm) -> dict:
         """Speichert den im WebUI bestätigten Fingerabdruck."""
         settings = store.load()
-        settings.require("unifi_host")
-        if "unifi_tls_fingerprint" in store.from_env():
+        settings.require("host")
+        if "tls_fingerprint" in store.from_env():
             raise HTTPException(
-                409, t("The fingerprint is set by UNIFI_TLS_FINGERPRINT and can only be changed there")
+                409,
+                t(
+                    "The fingerprint is set by {name} and can only be changed there",
+                    name=settings.env_name("tls_fingerprint"),
+                ),
             )
         try:
-            seen = tls.read_fingerprint(settings.unifi_host)
+            seen = tls.read_fingerprint(settings.host)
         except OSError as exc:
-            raise UnifiError(t("Gateway not reachable: {error}", error=str(exc)), fatal=True) from exc
+            raise ProviderError(t("DNS server not reachable: {error}", error=str(exc)), fatal=True) from exc
         # Nur speichern, was auch angezeigt wurde.
         if seen != tls.parse_fingerprint(body.fingerprint):
             raise HTTPException(409, t("The certificate has changed again. Please check the new fingerprint."))
-        store.save({"unifi_tls_fingerprint": seen})
+        store.save({"tls_fingerprint": seen})
         return {"ok": True}
 
     # --- Einträge -------------------------------------------------------
@@ -236,19 +252,19 @@ def create_app(password: str) -> FastAPI:
     @app.get("/api/overview", dependencies=signed_in)
     def overview(lang: Lang, refresh: bool = False) -> dict:
         catalog = loader.load(refresh)
-        result: dict = {"source": catalog.source, "loaded_at": catalog.loaded_at, "udm": None, "error": "", "certificate": None}
+        result: dict = {"source": catalog.source, "loaded_at": catalog.loaded_at, "server": None, "error": "", "certificate": None}
         rows = {
             s.name: {"name": s.name, "title": s.title, "domains": s.domains, "total": len(s.domains), "state": "unknown"}
             for s in catalog.services
         }
         try:
             settings = configured()
-            with UnifiClient(settings) as client:
-                result["udm"] = client.check()
+            with connect(settings) as client:
+                result["server"] = {"title": client.title, "effect": client.effect, **client.check()}
                 for status in engine(client, settings).status():
                     row = rows.setdefault(status.name, {"domains": []})
                     row.update(asdict(status), state=status.state)
-        except (UnifiError, ConfigError) as exc:
+        except (ProviderError, ConfigError) as exc:
             result["error"] = localize(exc.args[0], lang)
             if isinstance(exc, CertificateError):
                 result["certificate"] = certificate(exc)
@@ -257,10 +273,11 @@ def create_app(password: str) -> FastAPI:
     @app.post("/api/plan", dependencies=signed_in)
     def plan(body: Target) -> dict:
         settings = configured()
-        with UnifiClient(settings) as client:
+        with connect(settings) as client:
             _, found = make_plan(client, settings, body)
         return {
             "digest": found.digest,
+            "pending": found.pending,
             "actions": [asdict(a) for a in found.actions],
             "conflicts": [asdict(c) for c in found.conflicts],
         }
@@ -272,10 +289,10 @@ def create_app(password: str) -> FastAPI:
             raise HTTPException(409, t("Another operation is still running"))
         client = None
         try:
-            client = UnifiClient(settings)
+            client = connect(settings)
             current, found = make_plan(client, settings, body)
             if found.digest != body.digest:
-                raise HTTPException(409, t("The records on the gateway have changed. Please reload the preview."))
+                raise HTTPException(409, t("The records on the DNS server have changed. Please reload the preview."))
             job.running, job.total, job.log, job.skipped, job.error = True, len(found.actions), [], 0, ""
             threading.Thread(target=run_job, args=(client, current, found), daemon=True).start()
         except BaseException:
@@ -286,13 +303,15 @@ def create_app(password: str) -> FastAPI:
             raise
         return localize(job.view(), lang)
 
-    def run_job(client: UnifiClient, current: sync.Sync, found: sync.Plan) -> None:
+    def run_job(client: Provider, current: sync.Sync, found: sync.Plan) -> None:
         def progress(action: sync.Action, error: str | None) -> None:
             job.log.append({"kind": action.kind, "domain": action.domain, "error": error or ""})
 
         try:
             result = sync.apply(found, client, current.state, current.ip, current.ttl, progress)
             job.skipped = result.skipped
+            if result.commit_error:
+                job.error = t("The records are saved but not active yet: {error}", error=result.commit_error)
         except Exception as exc:
             log.exception("Operation aborted")
             job.error = t("Operation aborted: {error}", error=type(exc).__name__)

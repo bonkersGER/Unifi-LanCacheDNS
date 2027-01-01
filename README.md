@@ -11,9 +11,9 @@ The web UI is password-protected, available in English and German, and follows t
 
 ## Screenshots
 
-| Login | Preview before writing | Test |
-|---|---|---|
-| [![Login page asking for the password](docs/images/login.png)](docs/images/login.png) | [![Preview listing the records that will be created](docs/images/preview.png)](docs/images/preview.png) | [![Test result showing which domains point to the LanCache](docs/images/test.png)](docs/images/test.png) |
+| Login | Settings | Preview before writing | Test |
+|---|---|---|---|
+| [![Login page asking for the password](docs/images/login.png)](docs/images/login.png) | [![Settings with OPNsense selected as the DNS server](docs/images/settings.png)](docs/images/settings.png) | [![Preview listing the records that will be created](docs/images/preview.png)](docs/images/preview.png) | [![Test result showing which domains point to the LanCache](docs/images/test.png)](docs/images/test.png) |
 
 ## Requirements
 
@@ -76,7 +76,7 @@ Select the services, then click **Create**, **Update** or **Delete**. You always
 
 The web UI starts in the language of your browser. Use **EN** and **DE** at the top to switch; the browser remembers your choice.
 
-To install a newer version later, run `docker compose pull && docker compose up -d` in the same folder.
+To install a newer version later, run `docker compose pull && docker compose up -d` in the same folder. If your `compose.yaml` still names the image `ghcr.io/bonkersger/unifi-lancachedns`, change it to `ghcr.io/bonkersger/lancache-dns-sync` first. The old name no longer gets updates.
 
 ## Certificate
 
@@ -84,7 +84,7 @@ Your credentials are only sent over HTTPS, and only to a DNS server whose certif
 
 AdGuard Home often runs without HTTPS. You can allow that with `TARGET_ALLOW_HTTP=true` or in the web UI, but then anyone on the network can read the password. Turn on HTTPS in AdGuard Home if you can.
 
-<img src="docs/images/certificate.png" width="720" alt="Dialog showing the certificate fingerprint of the gateway with a button to confirm it">
+<img src="docs/images/certificate.png" width="720" alt="Dialog showing the certificate fingerprint of the DNS server with a button to confirm it">
 
 - **Web UI:** The fingerprint appears on the first connection. Compare it with the certificate details in your browser, then click **Confirm and connect**.
 - **Headless:** Run `fingerprint` to display it, then add the line it prints to your `.env`. Alternatively, `fingerprint --save` stores it in the `/data` volume.

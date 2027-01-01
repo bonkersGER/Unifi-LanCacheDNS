@@ -62,10 +62,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          # Der zweite Name ist der alte des Repositorys. Bestehende Installationen bekommen darüber weiter Updates.
-          images: |
-            ghcr.io/${{ github.repository }}
-            ghcr.io/${{ github.repository_owner }}/unifi-lancachedns
+          images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}

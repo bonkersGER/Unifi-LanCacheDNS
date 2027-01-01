@@ -5,7 +5,8 @@ import time
 import pytest
 from fake_udm import API_KEY, FakeUdm
 
-from lancache_dns_sync import domains, unifi
+from lancache_dns_sync import domains
+from lancache_dns_sync.providers import base
 from lancache_dns_sync.domains import Catalog, Service
 
 IP = "10.0.0.3"
@@ -33,13 +34,14 @@ def udm():
 def isolated(monkeypatch, tmp_path):
     """Kein Test darf echte Zugangsdaten, das Netz oder das Datenverzeichnis nutzen."""
     for name in (
+        "DNS_PROVIDER TARGET_HOST TARGET_USER TARGET_SECRET TARGET_TLS_FINGERPRINT TARGET_VERIFY_TLS TARGET_ALLOW_HTTP "
         "UNIFI_HOST UNIFI_API_KEY UNIFI_TLS_FINGERPRINT UNIFI_SITE UNIFI_VERIFY_TLS LANCACHE_IP RECORD_TTL DNS_SERVER "
         "SERVICES EXCLUDE UI_PASSWORD CACHE_DOMAINS_REPO CACHE_DOMAINS_BRANCH"
     ).split():
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr(domains, "_download", lambda repo, branch: SERVICES)
-    monkeypatch.setattr(unifi.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(base.time, "sleep", lambda seconds: None)
 
 
 @pytest.fixture

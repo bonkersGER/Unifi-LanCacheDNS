@@ -11,7 +11,7 @@ from fake_udm import API_KEY
 from lancache_dns_sync import domains, probe, verify
 from lancache_dns_sync.cli import DEVIATION, FAILED, OK, USAGE, main
 from lancache_dns_sync.config import ConfigError, Settings, SettingsStore, normalize_host, normalize_ip
-from lancache_dns_sync.unifi import UnifiClient
+from lancache_dns_sync.providers.unifi import UnifiClient
 
 STEAM = "lancache.steamcontent.com"
 
@@ -71,7 +71,7 @@ def test_api_key_never_printed(env, monkeypatch, capsys):
     assert main(["status", "-v"]) == FAILED
     out = capsys.readouterr()
     assert "streng-geheim-123" not in out.out + out.err
-    assert "streng-geheim-123" not in repr(Settings(unifi_api_key="streng-geheim-123"))
+    assert "streng-geheim-123" not in repr(Settings(secret="streng-geheim-123"))
 
 
 def test_failed_write_is_reported(env, capsys):
@@ -101,7 +101,7 @@ def test_probe_cleans_up(udm, monkeypatch):
     monkeypatch.setattr(probe.time, "sleep", lambda s: None)
     udm.seed("nas.home.lan", "192.168.1.20")
     lines: list[str] = []
-    settings = Settings(unifi_host=udm.url, unifi_api_key=API_KEY, unifi_tls_fingerprint=udm.fingerprint)
+    settings = Settings(host=udm.url, secret=API_KEY, tls_fingerprint=udm.fingerprint)
     with UnifiClient(settings) as client:
         assert probe.run(client, "127.0.0.1", lines.append, port=udm.dns_port)
     assert udm.a_records() == {"nas.home.lan": "192.168.1.20"}
@@ -124,10 +124,10 @@ def test_host_and_ip_validation():
 
 def test_environment_wins_over_saved_settings(tmp_path, monkeypatch):
     store = SettingsStore(tmp_path)
-    store.save({"lancache_ip": "10.0.0.5", "unifi_host": "192.168.1.1"})
+    store.save({"lancache_ip": "10.0.0.5", "host": "192.168.1.1"})
     monkeypatch.setenv("LANCACHE_IP", "10.0.0.6")
     assert store.load().lancache_ip == "10.0.0.6"
-    assert store.load().unifi_host == "https://192.168.1.1"
+    assert store.load().host == "https://192.168.1.1"
     store.save({"lancache_ip": "10.0.0.7"})  # durch die Umgebung gesetzt, bleibt ungespeichert
     monkeypatch.delenv("LANCACHE_IP")
     assert store.load().lancache_ip == "10.0.0.5"

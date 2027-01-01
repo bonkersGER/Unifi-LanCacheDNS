@@ -43,12 +43,16 @@ def localize(value: object, lang: str) -> object:
 GERMAN = {
     # Einstellungen
     "Missing settings: {names}": "Es fehlt: {names}",
-    "The gateway address must be an IP or host name without a path, e.g. 192.168.1.1": (
-        "Die UDM-Adresse muss eine IP oder ein Hostname ohne Pfad sein, z. B. 192.168.1.1"
+    "The address must be an IP or host name without a path, e.g. 192.168.1.1": (
+        "Die Adresse muss eine IP oder ein Hostname ohne Pfad sein, z. B. 192.168.1.1"
     ),
-    "The gateway address must use https://, otherwise the API key would be sent unencrypted": (
-        "Die UDM-Adresse muss https:// verwenden, sonst würde der API-Key unverschlüsselt gesendet"
+    "The address must use https://, otherwise the login would be sent unencrypted": (
+        "Die Adresse muss https:// verwenden, sonst würden die Zugangsdaten unverschlüsselt gesendet"
     ),
+    "With http://, the login is sent unencrypted. Allow HTTP explicitly (TARGET_ALLOW_HTTP) or use https://": (
+        "Mit http:// werden die Zugangsdaten unverschlüsselt gesendet. HTTP ausdrücklich erlauben (TARGET_ALLOW_HTTP) oder https:// nutzen"
+    ),
+    "Unknown DNS server: {name}. Available: {available}": "Unbekannter DNS-Server: {name}. Verfügbar: {available}",
     "The fingerprint must be a SHA-256 value with 64 hexadecimal digits": (
         "Der Fingerabdruck muss ein SHA-256-Wert mit 64 Hexadezimalziffern sein"
     ),
@@ -63,24 +67,36 @@ GERMAN = {
     "{path} has an unexpected format": "{path} hat ein unerwartetes Format",
     # Dienste
     "Unknown service: {names}. Available: {available}": "Unbekannter Dienst: {names}. Verfügbar: {available}",
-    # UniFi
-    "The certificate of the gateway has not been confirmed yet. Fingerprint: {seen}": (
-        "Das Zertifikat der UDM ist noch nicht bestätigt. Fingerabdruck: {seen}"
+    # DNS-Server
+    "The certificate of the DNS server has not been confirmed yet. Fingerprint: {seen}": (
+        "Das Zertifikat des DNS-Servers ist noch nicht bestätigt. Fingerabdruck: {seen}"
     ),
-    "The gateway presents a different certificate than the confirmed one. Fingerprint: {seen}": (
-        "Die UDM zeigt ein anderes Zertifikat als das bestätigte. Fingerabdruck: {seen}"
+    "The DNS server presents a different certificate than the confirmed one. Fingerprint: {seen}": (
+        "Der DNS-Server zeigt ein anderes Zertifikat als das bestätigte. Fingerabdruck: {seen}"
     ),
-    "Gateway not reachable: {error}": "UDM nicht erreichbar: {error}",
-    "The gateway rejects the API key (invalid or missing permissions)": (
-        "Die UDM lehnt den API-Key ab (ungültig oder ohne Rechte)"
+    "DNS server not reachable: {error}": "DNS-Server nicht erreichbar: {error}",
+    "The DNS server rejects the API key or login (invalid or missing permissions)": (
+        "Der DNS-Server lehnt den API-Key oder die Anmeldung ab (ungültig oder ohne Rechte)"
     ),
-    "Unexpected response. Is this the address of the gateway?": "Unerwartete Antwort. Ist das die Adresse der UDM?",
-    "Gateway reports: {message}": "UDM meldet: {message}",
-    "The gateway returned an incomplete list": "Die UDM liefert eine unvollständige Liste",
+    "Unexpected response. Is this the address of the DNS server?": (
+        "Unerwartete Antwort. Ist das die Adresse des DNS-Servers?"
+    ),
+    "DNS server reports: {message}": "DNS-Server meldet: {message}",
+    "The DNS server returned an incomplete list": "Der DNS-Server liefert eine unvollständige Liste",
     "UniFi Network {version} is too old, 10.1 or later is required": (
         "UniFi Network {version} ist zu alt, nötig ist mindestens 10.1"
     ),
     'Site "{site}" not found. Available: {available}': "Site „{site}“ nicht gefunden. Vorhanden: {available}",
+    "AdGuard Home {version} is too old, 0.107.68 or later is required": (
+        "AdGuard Home {version} ist zu alt, nötig ist mindestens 0.107.68"
+    ),
+    "DNS rewrites are switched off in AdGuard Home. Please switch them on.": (
+        "DNS-Umschreibungen sind in AdGuard Home ausgeschaltet. Bitte einschalten."
+    ),
+    "This OPNsense version is too old: its host overrides have no TTL": (
+        "Diese OPNsense-Version ist zu alt: Ihre Host-Overrides haben keine TTL"
+    ),
+    "Unbound is not running on OPNsense (status: {status})": "Unbound läuft auf OPNsense nicht (Status: {status})",
     # Funktionstest
     "the DNS server did not answer in time": "der DNS-Server hat nicht rechtzeitig geantwortet",
     "not reachable ({error})": "nicht erreichbar ({error})",
@@ -92,15 +108,20 @@ GERMAN = {
     "Wrong password": "Falsches Passwort",
     "Too many attempts. Please try again in 5 minutes.": "Zu viele Versuche. Bitte in 5 Minuten erneut probieren.",
     "Another operation is still running": "Es läuft bereits ein Vorgang",
-    "New gateway address: please enter the API key again": "Neue UDM-Adresse: Bitte den API-Key erneut eingeben",
-    "The records on the gateway have changed. Please reload the preview.": (
-        "Der Stand auf der UDM hat sich geändert. Bitte die Vorschau neu laden."
+    "New address: please enter the API key or password again": (
+        "Neue Adresse: Bitte den API-Key oder das Passwort erneut eingeben"
     ),
-    "The fingerprint is set by UNIFI_TLS_FINGERPRINT and can only be changed there": (
-        "Der Fingerabdruck ist durch UNIFI_TLS_FINGERPRINT gesetzt und lässt sich nur dort ändern"
+    "The records on the DNS server have changed. Please reload the preview.": (
+        "Der Stand auf dem DNS-Server hat sich geändert. Bitte die Vorschau neu laden."
+    ),
+    "The fingerprint is set by {name} and can only be changed there": (
+        "Der Fingerabdruck ist durch {name} gesetzt und lässt sich nur dort ändern"
     ),
     "The certificate has changed again. Please check the new fingerprint.": (
         "Das Zertifikat hat sich erneut geändert. Bitte den neuen Fingerabdruck prüfen."
+    ),
+    "The records are saved but not active yet: {error}": (
+        "Die Einträge sind gespeichert, aber noch nicht aktiv: {error}"
     ),
     "Operation aborted: {error}": "Vorgang abgebrochen: {error}",
 }

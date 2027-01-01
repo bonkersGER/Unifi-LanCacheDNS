@@ -45,7 +45,7 @@ h1 { font-size: 1.25rem; }
 h2 { font-size: 1.2rem; }
 small { color: var(--muted); font-size: .875rem; }
 
-button, input {
+button, input, select {
   font: inherit;
   color: inherit;
   border: 1px solid var(--line);
@@ -56,7 +56,7 @@ button, input {
 }
 button { cursor: pointer; white-space: nowrap; }
 button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled, input:disabled { opacity: .55; cursor: not-allowed; }
+button:disabled, input:disabled, select:disabled { opacity: .55; cursor: not-allowed; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.danger { color: var(--red); }
 button.primary.danger { background: var(--red); border-color: var(--red); color: var(--panel); }
@@ -174,7 +174,9 @@ dialog {
 }
 dialog::backdrop { background: rgb(10 15 25 / .55); }
 dialog label { display: block; margin: .875rem 0 .25rem; font-weight: 600; }
-dialog form input { width: 100%; background: var(--bg); }
+dialog form input, dialog form select { width: 100%; background: var(--bg); }
+dialog form label.check { display: flex; gap: .6rem; align-items: center; font-weight: 400; }
+dialog form label.check input { width: 1.15rem; height: 1.15rem; min-height: 0; flex: none; }
 dialog .error { margin-top: .75rem; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 #work-body p { margin: .75rem 0; }

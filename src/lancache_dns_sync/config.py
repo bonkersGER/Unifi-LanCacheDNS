@@ -16,16 +16,46 @@ from .tls import parse_fingerprint
 
 RFC1918 = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
+DEFAULT_PROVIDER = "unifi"
+CONNECTION_FIELDS = {  # nötige Angaben je DNS-Server
+    "unifi": ("host", "secret"),
+    "adguard": ("host", "user", "secret"),
+    "opnsense": ("host", "user", "secret"),
+}
+HTTP_ALLOWED = {"adguard"}
+
 ENV_NAMES = {
-    "unifi_host": "UNIFI_HOST",
-    "unifi_api_key": "UNIFI_API_KEY",
-    "unifi_site": "UNIFI_SITE",
-    "unifi_tls_fingerprint": "UNIFI_TLS_FINGERPRINT",
-    "unifi_verify_tls": "UNIFI_VERIFY_TLS",
+    "provider": "DNS_PROVIDER",
+    "host": "TARGET_HOST",
+    "user": "TARGET_USER",
+    "secret": "TARGET_SECRET",
+    "tls_fingerprint": "TARGET_TLS_FINGERPRINT",
+    "verify_tls": "TARGET_VERIFY_TLS",
+    "allow_http": "TARGET_ALLOW_HTTP",
     "lancache_ip": "LANCACHE_IP",
     "record_ttl": "RECORD_TTL",
     "dns_server": "DNS_SERVER",
 }
+# Gelten nur für UniFi, damit ein UniFi-Key nie an einen anderen DNS-Server geht.
+UNIFI_ENV_NAMES = {
+    "host": "UNIFI_HOST",
+    "secret": "UNIFI_API_KEY",
+    "site": "UNIFI_SITE",
+    "tls_fingerprint": "UNIFI_TLS_FINGERPRINT",
+    "verify_tls": "UNIFI_VERIFY_TLS",
+}
+OLD_NAMES = {  # settings.json bis 0.1
+    "unifi_host": "host",
+    "unifi_api_key": "secret",
+    "unifi_site": "site",
+    "unifi_tls_fingerprint": "tls_fingerprint",
+    "unifi_verify_tls": "verify_tls",
+}
+
+
+def env_name(field: str, provider: str) -> str:
+    """Die Variable, die Meldungen für eine Einstellung nennen."""
+    return (UNIFI_ENV_NAMES.get(field) if provider == "unifi" else None) or ENV_NAMES[field]
 
 
 class ConfigError(Exception):
@@ -34,49 +64,64 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Settings:
-    unifi_host: str = ""
-    unifi_api_key: str = ""
-    unifi_site: str = "default"
-    unifi_tls_fingerprint: str = ""
-    unifi_verify_tls: bool = False
+    provider: str = DEFAULT_PROVIDER
+    host: str = ""
+    user: str = ""
+    secret: str = ""
+    site: str = "default"
+    tls_fingerprint: str = ""
+    verify_tls: bool = False
+    allow_http: bool = False
     lancache_ip: str = ""
     record_ttl: int = 60
     dns_server: str = ""
 
     def require(self, *names: str) -> None:
-        missing = [ENV_NAMES[n] for n in names if not getattr(self, n)]
+        missing = [self.env_name(n) for n in names if not getattr(self, n)]
         if missing:
             raise ConfigError(t("Missing settings: {names}", names=", ".join(missing)))
 
+    def env_name(self, field: str) -> str:
+        return env_name(field, self.provider)
+
+    @property
+    def connection_fields(self) -> tuple[str, ...]:
+        return CONNECTION_FIELDS[self.provider]
+
     @property
     def dns_host(self) -> str:
-        return self.dns_server or urlsplit(self.unifi_host).hostname or ""
+        return self.dns_server or urlsplit(self.host).hostname or ""
 
-    def __repr__(self) -> str:  # der API-Key darf nie in einem Log landen
-        return f"Settings(unifi_host={self.unifi_host!r}, lancache_ip={self.lancache_ip!r})"
+    def __repr__(self) -> str:  # Zugangsdaten dürfen nie in einem Log landen
+        return f"Settings(provider={self.provider!r}, host={self.host!r}, lancache_ip={self.lancache_ip!r})"
 
 
 def data_dir() -> Path:
     return Path(os.environ.get("DATA_DIR") or "data")
 
 
-def normalize_host(value: str) -> str:
+def normalize_host(value: str, provider: str = DEFAULT_PROVIDER, allow_http: bool = False) -> str:
     value = value.strip().rstrip("/")
     if not value:
         return ""
     if "://" not in value:
         value = "https://" + value
     parts = urlsplit(value)
-    if parts.scheme == "http":
+    http_possible = provider in HTTP_ALLOWED
+    if parts.scheme == "http" and not (http_possible and allow_http):
+        if http_possible:
+            raise ConfigError(
+                t("With http://, the login is sent unencrypted. Allow HTTP explicitly (TARGET_ALLOW_HTTP) or use https://")
+            )
         raise ConfigError(
-            t("The gateway address must use https://, otherwise the API key would be sent unencrypted")
+            t("The address must use https://, otherwise the login would be sent unencrypted")
         )
     try:
         port = parts.port
     except ValueError:
         port = -1
     if (
-        parts.scheme != "https"
+        parts.scheme not in ("https", "http")
         or not parts.hostname
         or port == -1
         or parts.path
@@ -85,7 +130,7 @@ def normalize_host(value: str) -> str:
         or parts.username
         or re.search(r"\s", value)
     ):
-        raise ConfigError(t("The gateway address must be an IP or host name without a path, e.g. 192.168.1.1"))
+        raise ConfigError(t("The address must be an IP or host name without a path, e.g. 192.168.1.1"))
     return value
 
 
@@ -118,16 +163,21 @@ def _bool(value: object) -> bool:
 
 
 def _clean(name: str, value: object) -> object:
-    if name == "unifi_host":
-        return normalize_host(str(value))
+    if name == "provider":
+        provider = str(value).strip().lower()
+        if provider not in CONNECTION_FIELDS:
+            raise ConfigError(
+                t("Unknown DNS server: {name}. Available: {available}", name=value, available=", ".join(CONNECTION_FIELDS))
+            )
+        return provider
     if name == "lancache_ip":
         return normalize_ip(str(value))
-    if name == "unifi_tls_fingerprint":
+    if name == "tls_fingerprint":
         fingerprint = parse_fingerprint(str(value)) if str(value).strip() else ""
         if fingerprint is None:
             raise ConfigError(t("The fingerprint must be a SHA-256 value with 64 hexadecimal digits"))
         return fingerprint
-    if name == "unifi_verify_tls":
+    if name in ("verify_tls", "allow_http"):
         return _bool(value)
     if name == "record_ttl":
         try:
@@ -138,9 +188,19 @@ def _clean(name: str, value: object) -> object:
             raise ConfigError(t("RECORD_TTL must be between 1 and 86400 seconds"))
         return ttl
     text = str(value).strip()
-    if name == "unifi_api_key" and text and not re.fullmatch(r"[\x21-\x7e]+", text):
-        raise ConfigError(t("The API key contains invalid characters"))
     return text
+
+
+def _clean_all(values: dict[str, object]) -> dict[str, object]:
+    """Prüft alle Werte. Adresse und Zugangsdaten hängen vom DNS-Server ab."""
+    cleaned = {k: _clean(k, v) for k, v in values.items() if k != "host"}
+    provider = str(cleaned.get("provider") or DEFAULT_PROVIDER)
+    if "host" in values:
+        cleaned["host"] = normalize_host(str(values["host"]), provider, bool(cleaned.get("allow_http")))
+    secret = str(cleaned.get("secret") or "")
+    if provider != "adguard" and secret and not re.fullmatch(r"[\x21-\x7e]+", secret):  # Passwörter dürfen alles enthalten
+        raise ConfigError(t("The API key contains invalid characters"))
+    return cleaned
 
 
 def write_json(path: Path, data: object) -> None:
@@ -189,20 +249,50 @@ class SettingsStore:
     def __init__(self, directory: Path):
         self.path = directory / "settings.json"
 
-    def from_env(self) -> dict[str, str]:
-        return {n: os.environ[e] for n, e in ENV_NAMES.items() if os.environ.get(e, "").strip()}
+    def provider(self, override: object = None) -> str:
+        value = override or os.environ.get("DNS_PROVIDER", "").strip() or self.stored().get("provider")
+        return str(_clean("provider", value or DEFAULT_PROVIDER))
+
+    def from_env(self, provider: str | None = None) -> dict[str, str]:
+        provider = provider or self.provider()
+        names = [UNIFI_ENV_NAMES] if provider == "unifi" else []
+        names.append(ENV_NAMES)  # die allgemeinen Namen haben Vorrang
+        return {n: os.environ[e] for group in names for n, e in group.items() if os.environ.get(e, "").strip()}
 
     def stored(self) -> dict:
         known = {f.name for f in fields(Settings)}
-        return {k: v for k, v in read_json(self.path).items() if k in known}
+        data = read_json(self.path)
+        old = {OLD_NAMES[k]: v for k, v in data.items() if k in OLD_NAMES}
+        return {**old, **{k: v for k, v in data.items() if k in known}}
 
     def load(self, **overrides: object) -> Settings:
-        merged: dict[str, object] = {**self.stored(), **self.from_env()}
+        provider = self.provider(overrides.get("provider"))
+        stored = self.stored()
+        if _clean("provider", stored.get("provider") or DEFAULT_PROVIDER) != provider:
+            # Die gespeicherte Verbindung gehört zu einem anderen DNS-Server.
+            stored = {k: v for k, v in stored.items() if k in ("lancache_ip", "record_ttl")}
+        merged: dict[str, object] = {**stored, **self.from_env(provider)}
         merged.update({k: v for k, v in overrides.items() if v is not None})
-        return Settings(**{k: _clean(k, v) for k, v in merged.items()})
+        merged["provider"] = provider
+        return Settings(**_clean_all(merged))
+
+    def preview(self, changes: dict[str, object]) -> Settings:
+        """Die Einstellungen, wie sie nach `save(changes)` gelten würden."""
+        return Settings(**_clean_all({**self._merge(changes), **self.from_env(str(self._merge(changes)["provider"]))}))
 
     def save(self, changes: dict[str, object]) -> None:
-        env = self.from_env()
+        data = self._merge(changes)
+        env = self.from_env(str(data["provider"]))
+        checked = _clean_all({**data, **({"allow_http": env["allow_http"]} if "allow_http" in env else {})})
+        write_json(self.path, {k: checked[k] for k in data})
+
+    def _merge(self, changes: dict[str, object]) -> dict[str, object]:
+        provider = self.provider(None if os.environ.get("DNS_PROVIDER", "").strip() else changes.get("provider"))
+        env = self.from_env(provider)
         data = self.stored()
-        data.update({k: _clean(k, v) for k, v in changes.items() if k not in env})
-        write_json(self.path, data)
+        if str(data.get("provider") or DEFAULT_PROVIDER) != provider:
+            data = {k: v for k, v in data.items() if k in ("lancache_ip", "record_ttl")}
+        data.update({k: v for k, v in changes.items() if k not in env})
+        # Auch bei einer Vorgabe per Umgebungsvariable: Die Verbindung gehört zu diesem DNS-Server.
+        data["provider"] = provider
+        return data

@@ -1,9 +1,10 @@
-"""Fragt den DNS der UDM direkt ab und prüft, ob der LanCache antwortet."""
+"""Fragt den DNS-Server direkt ab und prüft, ob der LanCache antwortet."""
 
 from __future__ import annotations
 
 import secrets
 import socket
+import threading
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -35,13 +36,22 @@ def query_name(domain: str) -> str:
 
 
 def resolve(
-    server: str, name: str, rdtype: str = "A", port: int = 53, timeout: float = TIMEOUT, attempts: int = 2
+    server: str,
+    name: str,
+    rdtype: str = "A",
+    port: int = 53,
+    timeout: float = TIMEOUT,
+    attempts: int = 2,
+    tcp: bool = False,
 ) -> list[str]:
     kind = dns.rdatatype.from_text(rdtype)
     request = dns.message.make_query(name, kind)
     for attempt in range(1, attempts + 1):
         try:
-            response, _ = dns.query.udp_with_fallback(request, server, timeout=timeout, port=port)
+            if tcp:
+                response = dns.query.tcp(request, server, timeout=timeout, port=port)
+            else:
+                response, _ = dns.query.udp_with_fallback(request, server, timeout=timeout, port=port)
             break
         except dns.exception.Timeout:
             if attempt == attempts:
@@ -55,12 +65,25 @@ def server_address(host: str) -> str:
 
 def check_domains(server: str, domains: Iterable[str], ip: str, port: int = 53) -> list[Check]:
     address = server_address(server)
+    limited = threading.Event()
+
+    def ask(name: str, rdtype: str) -> list[str]:
+        """AdGuard Home verwirft ab 20 UDP-Anfragen pro Sekunde alles Weitere, aber nicht bei TCP."""
+        if not limited.is_set():
+            try:
+                return resolve(address, name, rdtype, port, attempts=1)
+            except dns.exception.Timeout:
+                limited.set()
+        try:
+            return resolve(address, name, rdtype, port, attempts=1, tcp=True)
+        except (dns.exception.DNSException, OSError, EOFError):
+            return resolve(address, name, rdtype, port, attempts=1)  # TCP kann gesperrt sein
 
     def one(domain: str) -> Check:
         name = query_name(domain)
         try:
-            answers = resolve(address, name, "A", port)
-            ipv6 = bool(resolve(address, name, "AAAA", port))
+            answers = ask(name, "A")
+            ipv6 = bool(ask(name, "AAAA"))
         except dns.exception.Timeout:
             return Check(domain, False, (), False, t("the DNS server did not answer in time"))
         except (dns.exception.DNSException, OSError) as exc:

@@ -9,6 +9,9 @@ Adds the DNS records for a [LanCache](https://lancache.net/) to your DNS server:
 
 The web UI is password-protected, available in English and German, and follows the light or dark mode of your system.
 
+> [!NOTE]
+> **AI disclaimer:** This project was created with AI coding tools. It comes without any warranty, so check the preview before you write records, and back up the configuration of your DNS server first.
+
 ## Screenshots
 
 | Login | Settings | Preview before writing | Test |

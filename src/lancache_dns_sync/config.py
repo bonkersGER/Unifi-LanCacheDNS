@@ -35,6 +35,7 @@ ENV_NAMES = {
     "lancache_ip": "LANCACHE_IP",
     "record_ttl": "RECORD_TTL",
     "dns_server": "DNS_SERVER",
+    "auto_update": "AUTO_UPDATE_HOURS",
 }
 # Gelten nur für UniFi, damit ein UniFi-Key nie an einen anderen DNS-Server geht.
 UNIFI_ENV_NAMES = {
@@ -44,6 +45,7 @@ UNIFI_ENV_NAMES = {
     "tls_fingerprint": "UNIFI_TLS_FINGERPRINT",
     "verify_tls": "UNIFI_VERIFY_TLS",
 }
+GENERAL = ("lancache_ip", "record_ttl", "auto_update")  # gelten für jeden DNS-Server
 OLD_NAMES = {  # settings.json bis 0.1
     "unifi_host": "host",
     "unifi_api_key": "secret",
@@ -75,6 +77,7 @@ class Settings:
     lancache_ip: str = ""
     record_ttl: int = 60
     dns_server: str = ""
+    auto_update: int = 0  # Stunden zwischen zwei Prüfungen, 0 = aus
 
     def require(self, *names: str) -> None:
         missing = [self.env_name(n) for n in names if not getattr(self, n)]
@@ -187,6 +190,14 @@ def _clean(name: str, value: object) -> object:
         if not 1 <= ttl <= 86400:
             raise ConfigError(t("RECORD_TTL must be between 1 and 86400 seconds"))
         return ttl
+    if name == "auto_update":
+        try:
+            hours = int(str(value))
+        except ValueError:
+            hours = -1
+        if not 0 <= hours <= 720:
+            raise ConfigError(t("AUTO_UPDATE_HOURS must be a whole number between 0 (off) and 720: {value}", value=value))
+        return hours
     text = str(value).strip()
     return text
 
@@ -270,7 +281,7 @@ class SettingsStore:
         stored = self.stored()
         if _clean("provider", stored.get("provider") or DEFAULT_PROVIDER) != provider:
             # Die gespeicherte Verbindung gehört zu einem anderen DNS-Server.
-            stored = {k: v for k, v in stored.items() if k in ("lancache_ip", "record_ttl")}
+            stored = {k: v for k, v in stored.items() if k in GENERAL}
         merged: dict[str, object] = {**stored, **self.from_env(provider)}
         merged.update({k: v for k, v in overrides.items() if v is not None})
         merged["provider"] = provider
@@ -291,7 +302,7 @@ class SettingsStore:
         env = self.from_env(provider)
         data = self.stored()
         if str(data.get("provider") or DEFAULT_PROVIDER) != provider:
-            data = {k: v for k, v in data.items() if k in ("lancache_ip", "record_ttl")}
+            data = {k: v for k, v in data.items() if k in GENERAL}
         data.update({k: v for k, v in changes.items() if k not in env})
         # Auch bei einer Vorgabe per Umgebungsvariable: Die Verbindung gehört zu diesem DNS-Server.
         data["provider"] = provider

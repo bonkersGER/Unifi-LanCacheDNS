@@ -81,6 +81,17 @@ The web UI starts in the language of your browser. Use **EN** and **DE** at the 
 
 To install a newer version later, run `docker compose pull && docker compose up -d` in the same folder. The old image `ghcr.io/bonkersger/unifi-lancachedns` no longer exists. If your `compose.yaml` still uses it, change the name to `ghcr.io/bonkersger/lancache-dns-sync` first. Your settings and data are kept.
 
+## Automatic update
+
+The domain list on GitHub changes from time to time. The web UI container can check it for you and update the services that are already active. Under **Settings**, choose how often it checks: every hour, every 6 or 12 hours, daily or weekly. You can also set `AUTO_UPDATE_HOURS`. It is off by default.
+
+- **Only on changes:** If the list is the same as last time, the tool does not contact your DNS server at all. Otherwise, it writes only the differences. The first check after you turn it on always compares your records with the list.
+- **Only active services:** Services you have not set up stay off. Domains that were removed from the list are deleted if this tool created them. Conflicts are left alone and written to the log.
+- **No preview:** The records are written right away. A UniFi gateway or OPNsense then restarts its DNS service, so you may want to turn this off during a LAN party.
+- **Errors:** If a check fails, the tool tries again after an hour. The web UI shows the last check and the last error.
+
+Without the web UI, run the `update` command from a scheduler such as cron instead.
+
 ## Certificate
 
 Your credentials are only sent over HTTPS, and only to a DNS server whose certificate you have confirmed. Gateways usually have a self-signed certificate, so the tool remembers its SHA-256 fingerprint, much like SSH does with known hosts. Otherwise, another device on the network could pose as your DNS server and steal the credentials.
@@ -150,6 +161,7 @@ Command line options take precedence over environment variables, which take prec
 | `SERVICES` | – | services for headless mode, or `all` |
 | `EXCLUDE` | – | services that `add` skips when all services are selected |
 | `RECORD_TTL` | `60` | TTL of the records in seconds, not used by AdGuard Home |
+| `AUTO_UPDATE_HOURS` | `0` | hours between two checks for the [automatic update](#automatic-update), up to 720; `0` turns it off |
 | `UNIFI_SITE` | `default` | UniFi site |
 | `UNIFI_TLS_FINGERPRINT` | – | confirmed SHA-256 fingerprint of the gateway's certificate |
 | `UNIFI_VERIFY_TLS` | `false` | `true` checks the certificate against public authorities and the host name instead of the fingerprint |

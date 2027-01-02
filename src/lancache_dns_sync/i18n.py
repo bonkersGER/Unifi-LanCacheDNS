@@ -62,11 +62,15 @@ GERMAN = {
     "Invalid yes/no value: {value}": "Ungültiger Ja/Nein-Wert: {value}",
     "RECORD_TTL is not a number: {value}": "RECORD_TTL ist keine Zahl: {value}",
     "RECORD_TTL must be between 1 and 86400 seconds": "RECORD_TTL muss zwischen 1 und 86400 Sekunden liegen",
+    "AUTO_UPDATE_HOURS must be a whole number between 0 (off) and 720: {value}": (
+        "AUTO_UPDATE_HOURS muss eine ganze Zahl zwischen 0 (aus) und 720 sein: {value}"
+    ),
     "The API key contains invalid characters": "Der API-Key enthält ungültige Zeichen",
     "Cannot read {path}: {error}": "{path} ist nicht lesbar: {error}",
     "{path} has an unexpected format": "{path} hat ein unerwartetes Format",
     # Dienste
     "Unknown service: {names}. Available: {available}": "Unbekannter Dienst: {names}. Verfügbar: {available}",
+    "The domain list could not be loaded from GitHub": "Die Domainliste ließ sich nicht von GitHub laden",
     # DNS-Server
     "The certificate of the DNS server has not been confirmed yet. Fingerprint: {seen}": (
         "Das Zertifikat des DNS-Servers ist noch nicht bestätigt. Fingerabdruck: {seen}"

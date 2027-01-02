@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import __version__, sync, tls, verify
+from ..autoupdate import AutoUpdate
 from ..config import HTTP_ALLOWED, ConfigError, Settings, SettingsStore, data_dir, is_rfc1918
 from ..domains import CatalogError, CatalogLoader
 from ..i18n import localize, t
@@ -57,6 +58,7 @@ class SettingsIn(BaseModel):
     allow_http: bool = False
     lancache_ip: str = Field(max_length=50)
     record_ttl: int = 60
+    auto_update: int | None = None  # fehlt = unverändert
 
 
 class Target(BaseModel):
@@ -106,6 +108,7 @@ def create_app(password: str) -> FastAPI:
     store = SettingsStore(data_dir())
     loader = CatalogLoader(data_dir())
     job = Job()
+    app.state.updater = updater = AutoUpdate(store, loader, data_dir(), job.lock)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -208,9 +211,9 @@ def create_app(password: str) -> FastAPI:
 
     @app.put("/api/settings", dependencies=signed_in)
     def put_settings(body: SettingsIn) -> dict:
-        if job.running:
+        if job.running or updater.busy:
             raise HTTPException(409, t("Another operation is still running"))
-        changes = body.model_dump()
+        changes = body.model_dump(exclude_none=True)
         current = store.load()
         new = store.preview(changes)
         moved = (new.provider, new.host) != (current.provider, current.host)
@@ -222,6 +225,7 @@ def create_app(password: str) -> FastAPI:
         if moved:
             changes["tls_fingerprint"] = ""  # gehört zur alten Adresse
         store.save(changes)
+        updater.retry()
         return get_settings()
 
     @app.post("/api/certificate", dependencies=signed_in)
@@ -245,6 +249,7 @@ def create_app(password: str) -> FastAPI:
         if seen != tls.parse_fingerprint(body.fingerprint):
             raise HTTPException(409, t("The certificate has changed again. Please check the new fingerprint."))
         store.save({"tls_fingerprint": seen})
+        updater.retry()
         return {"ok": True}
 
     # --- Einträge -------------------------------------------------------
@@ -268,7 +273,11 @@ def create_app(password: str) -> FastAPI:
             result["error"] = localize(exc.args[0], lang)
             if isinstance(exc, CertificateError):
                 result["certificate"] = certificate(exc)
-        return {**result, "services": list(rows.values())}
+        try:
+            hours = store.load().auto_update
+        except ConfigError:  # steht schon in result["error"]
+            hours = 0
+        return {**result, "auto": localize(updater.view(hours), lang), "services": list(rows.values())}
 
     @app.post("/api/plan", dependencies=signed_in)
     def plan(body: Target) -> dict:
@@ -362,5 +371,7 @@ def serve(listen: str, port: int) -> int:
         log.warning("UI_PASSWORD is not set. Password until the next start: %s", password)
     SettingsStore(data_dir()).load()  # ungültige Einstellungen sofort melden
     log.info("Web UI on port %d", port)
-    uvicorn.run(create_app(password), host=listen, port=port, log_level="warning")
+    app = create_app(password)
+    app.state.updater.start()
+    uvicorn.run(app, host=listen, port=port, log_level="warning")
     return 0

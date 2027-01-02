@@ -68,6 +68,7 @@
     <section id="services" class="ports" data-t-label="services"></section>
     <p id="empty" class="empty" data-t="services.empty" hidden></p>
     <p id="source" class="source"></p>
+    <p id="auto" class="source" hidden></p>
 
     <footer class="actions">
       <span id="selection" aria-live="polite"></span>
@@ -106,6 +107,9 @@
           <input id="record_ttl" name="record_ttl" type="number" min="1" max="86400" required>
         </div>
       </div>
+      <label for="auto_update" data-t="settings.auto"></label>
+      <select id="auto_update" name="auto_update" aria-describedby="auto-hint"></select>
+      <small id="auto-hint" data-t="settings.auto.hint"></small>
       <small id="env-hint" data-t="settings.env" hidden></small>
       <p class="error" id="settings-error" role="alert"></p>
       <div class="row end">

@@ -148,6 +148,7 @@ button.primary.danger { background: var(--red); border-color: var(--red); color:
 
 .empty, .source { color: var(--muted); }
 .source { font-size: .875rem; }
+.source + .source { margin-top: -.6rem; }
 
 .actions {
   position: fixed;

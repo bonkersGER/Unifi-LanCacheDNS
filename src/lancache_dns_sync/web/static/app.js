@@ -159,7 +159,20 @@ function render() {
         source: tr(`source.${overview.source}`),
       })
     : "";
+  renderAuto();
   renderActions();
+}
+
+function renderAuto() {
+  const auto = overview?.auto;
+  $("auto").hidden = !auto?.hours;
+  if (!auto?.hours) return;
+  const time = (seconds) => new Date(seconds * 1000).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" });
+  const parts = [auto.checked_at ? tr("auto.checked", { time: time(auto.checked_at) }) : tr("auto.waiting")];
+  if (auto.updated_at) parts.push(tr("auto.updated", { time: time(auto.updated_at), ...records(auto.records) }));
+  if (auto.error) parts.push(tr("auto.failed", auto));
+  $("auto").textContent = parts.join(" ");
+  $("auto").classList.toggle("error", Boolean(auto.error));
 }
 
 function inUse() {
@@ -188,7 +201,8 @@ $("select-none").addEventListener("click", () => {
 
 // --- Einstellungen -----------------------------------------------------
 
-const FIELDS = ["provider", "host", "user", "secret", "site", "lancache_ip", "record_ttl"];
+const FIELDS = ["provider", "host", "user", "secret", "site", "lancache_ip", "record_ttl", "auto_update"];
+const INTERVALS = [0, 1, 6, 12, 24, 168]; // Stunden
 const PLACEHOLDERS = { unifi: "192.168.1.1", adguard: "http://192.168.1.2:3000", opnsense: "192.168.1.1" };
 
 function providerInfo(name) {
@@ -198,10 +212,20 @@ function providerInfo(name) {
 function useSettings(data) {
   settings = data;
   $("provider").replaceChildren(...settings.providers.map((p) => new Option(p.title, p.name)));
+  renderIntervals(settings.values.auto_update);
   for (const name of FIELDS) $(name).value = settings.values[name];
   $("allow_http").checked = settings.values.allow_http;
   renderProvider();
   renderRoute();
+}
+
+function renderIntervals(hours) {
+  // Per Umgebungsvariable sind auch andere Werte möglich.
+  const values = [...new Set([...INTERVALS, hours])].sort((a, b) => a - b);
+  $("auto_update").replaceChildren(
+    ...values.map((n) => new Option(INTERVALS.includes(n) ? tr(`auto.${n}`) : tr("auto.other", { n }), n)),
+  );
+  $("auto_update").value = hours;
 }
 
 /** Zeigt nur die Felder, die der gewählte DNS-Server braucht. */
@@ -247,6 +271,7 @@ $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const body = Object.fromEntries(FIELDS.map((name) => [name, $(name).value.trim()]));
   body.record_ttl = Number(body.record_ttl);
+  body.auto_update = Number(body.auto_update);
   body.allow_http = $("allow_http").checked;
   try {
     useSettings(await api("settings", { method: "PUT", body }));
@@ -464,6 +489,7 @@ async function start() {
 
 async function languageChanged() {
   $("login-error").textContent = "";
+  if (settings) renderIntervals(Number($("auto_update").value));
   renderProvider();
   if ($("app").hidden) return;
   render();

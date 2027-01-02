@@ -79,7 +79,7 @@ Select the services, then click **Create**, **Update** or **Delete**. You always
 
 The web UI starts in the language of your browser. Use **EN** and **DE** at the top to switch; the browser remembers your choice.
 
-To install a newer version later, run `docker compose pull && docker compose up -d` in the same folder. The old image `ghcr.io/bonkersger/unifi-lancachedns` no longer exists. If your `compose.yaml` still uses it, change the name to `ghcr.io/bonkersger/lancache-dns-sync` first. Your settings and data are kept.
+To install a newer version later, run `docker compose pull && docker compose up -d` in the same folder.
 
 ## Automatic update
 
